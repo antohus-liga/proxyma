@@ -6,8 +6,9 @@
 use std::net::IpAddr;
 use std::time::{Duration, UNIX_EPOCH};
 
-use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use time::macros::format_description;
 use ulid::Ulid;
 
 /// Maximum serialized log entry size accepted for publication.
@@ -99,19 +100,23 @@ pub struct LogEntry {
 
 impl LogEntry {
     /// Builds an entry, applying field length caps and timestamp/ULID formatting.
-    pub fn new(org_id: &str, input: LogEntryInput<'_>, timestamp: DateTime<Utc>) -> Self {
+    pub fn new(org_id: &str, input: LogEntryInput<'_>, timestamp: OffsetDateTime) -> Self {
         let path = input.path.split('?').next().unwrap_or("");
-        let millis = timestamp.timestamp_millis();
-        let system_time = if millis >= 0 {
-            UNIX_EPOCH + Duration::from_millis(millis as u64)
-        } else {
-            UNIX_EPOCH
+        let millis = timestamp.unix_timestamp_nanos().div_euclid(1_000_000);
+        let system_time = match u64::try_from(millis) {
+            Ok(millis) => UNIX_EPOCH + Duration::from_millis(millis),
+            Err(_) => UNIX_EPOCH,
         };
+        let timestamp = timestamp
+            .format(format_description!(
+                "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
+            ))
+            .expect("fixed timestamp format always formats a valid OffsetDateTime");
 
         Self {
             id: Ulid::from_datetime(system_time).to_string(),
             org_id: org_id.to_owned(),
-            timestamp: timestamp.to_rfc3339_opts(SecondsFormat::Millis, true),
+            timestamp,
             client_ip: truncate_chars(&input.client_ip.to_string(), MAX_CLIENT_IP_CHARS),
             method: truncate_chars(input.method, MAX_METHOD_CHARS),
             path: truncate_chars(path, MAX_PATH_CHARS),
@@ -146,14 +151,12 @@ fn truncate_chars(value: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
+    use time::macros::datetime;
 
     use super::*;
 
-    fn timestamp() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 10, 18, 14, 35, 12)
-            .single()
-            .unwrap()
+    fn timestamp() -> OffsetDateTime {
+        datetime!(2026-10-18 14:35:12 UTC)
     }
 
     fn sample_input() -> LogEntryInput<'static> {
@@ -287,16 +290,8 @@ mod tests {
 
     #[test]
     fn ulids_are_time_ordered() {
-        let early = LogEntry::new(
-            "org",
-            sample_input(),
-            Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).single().unwrap(),
-        );
-        let late = LogEntry::new(
-            "org",
-            sample_input(),
-            Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 1).single().unwrap(),
-        );
+        let early = LogEntry::new("org", sample_input(), datetime!(2026-01-01 00:00:00 UTC));
+        let late = LogEntry::new("org", sample_input(), datetime!(2026-01-01 00:00:01 UTC));
         assert!(early.id < late.id);
     }
 }

@@ -434,7 +434,7 @@ where
 {
     match get(name) {
         Some(value) => {
-            let parsed = humantime::parse_duration(value.trim()).map_err(|_| {
+            let parsed = parse_human_duration(value.trim()).ok_or_else(|| {
                 SettingsError::invalid(name, "must be a duration such as 500ms, 10s or 1m")
             })?;
             if parsed.is_zero() && !allow_zero {
@@ -444,6 +444,58 @@ where
         }
         None => Ok(default),
     }
+}
+
+fn parse_human_duration(value: &str) -> Option<Duration> {
+    let bytes = value.as_bytes();
+    let mut index = 0;
+    let mut total = Duration::ZERO;
+    let mut components = 0;
+
+    while index < bytes.len() {
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index >= bytes.len() {
+            break;
+        }
+
+        let number_start = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+        if index == number_start {
+            return None;
+        }
+        let number: u64 = value[number_start..index].parse().ok()?;
+
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        let unit_start = index;
+        while index < bytes.len() && bytes[index].is_ascii_alphabetic() {
+            index += 1;
+        }
+        if index == unit_start {
+            return None;
+        }
+        let nanos_per_unit: u64 = match &value[unit_start..index] {
+            "ns" => 1,
+            "us" => 1_000,
+            "ms" => 1_000_000,
+            "s" => 1_000_000_000,
+            "m" => 60 * 1_000_000_000,
+            "h" => 60 * 60 * 1_000_000_000,
+            "d" => 24 * 60 * 60 * 1_000_000_000,
+            "w" => 7 * 24 * 60 * 60 * 1_000_000_000,
+            _ => return None,
+        };
+        let nanos = number.checked_mul(nanos_per_unit)?;
+        total = total.checked_add(Duration::from_nanos(nanos))?;
+        components += 1;
+    }
+
+    (components > 0).then_some(total)
 }
 
 fn is_uuid(value: &str) -> bool {
@@ -760,6 +812,39 @@ mod tests {
         let debug = format!("{settings:?}");
         assert!(!debug.contains("super-secret"));
         assert!(debug.contains("<redacted>"));
+    }
+
+    #[test]
+    fn parses_human_durations_and_rejects_malformed_values() {
+        assert_eq!(
+            parse_human_duration("500ms"),
+            Some(Duration::from_millis(500))
+        );
+        assert_eq!(
+            parse_human_duration("1h 30m"),
+            Some(Duration::from_secs(5400))
+        );
+        assert_eq!(
+            parse_human_duration("1w"),
+            Some(Duration::from_secs(604_800))
+        );
+        assert_eq!(parse_human_duration("0s"), Some(Duration::ZERO));
+
+        for value in [
+            "",
+            "10",
+            "10x",
+            "10.5s",
+            "-1s",
+            "1s trailing",
+            "999999999999999999999999999999999999ns",
+            "999999999999999999999999999999999999w",
+        ] {
+            assert!(
+                parse_human_duration(value).is_none(),
+                "expected {value:?} to be rejected"
+            );
+        }
     }
 
     #[test]

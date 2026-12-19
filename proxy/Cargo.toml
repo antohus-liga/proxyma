@@ -22,7 +22,7 @@ path = "src/main.rs"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "signal", "sync"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 futures-util = "0.3"
-pin-project-lite = "0.2"
+pin-project-lite = "0.2.19"
 
 # HTTP server and client
 hyper = { version = "1", features = ["http1", "server", "client"] }
@@ -36,8 +36,8 @@ rustls-native-certs = "0.8"
 url = "2"
 
 # Config and serialization
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 jsonschema = { version = "0.63", default-features = false, features = ["idna"] }
 
 # NATS
@@ -55,16 +55,13 @@ percent-encoding = "2.3"
 
 # IDs and time
 ulid = { version = "3", features = ["serde"] }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+time = { version = "0.3.55", features = ["formatting", "macros"] }
 
 # Observability and errors
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 thiserror = "2"
 anyhow = "1"
-
-# Settings
-humantime = "2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
