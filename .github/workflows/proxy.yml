@@ -1,0 +1,93 @@
+name: Proxy CI
+
+on:
+  push:
+    paths:
+      - "proxy/**"
+      - ".github/workflows/proxy.yml"
+  pull_request:
+    paths:
+      - "proxy/**"
+      - ".github/workflows/proxy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proxy-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: proxy
+
+jobs:
+  rust:
+    name: Format, lint, test and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: proxy -> target
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Lint with Clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Start NATS with JetStream
+        working-directory: .
+        run: |
+          docker run -d --name nats \
+            -p 4222:4222 \
+            -p 8222:8222 \
+            nats:2.11-alpine -js -m 8222
+          for attempt in $(seq 1 30); do
+            if docker exec nats wget -q -O - http://127.0.0.1:8222/healthz >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs nats
+          echo "::error::NATS did not become healthy in time" >&2
+          exit 1
+
+      - name: Run tests
+        env:
+          PROXYMA_TEST_NATS_URL: nats://127.0.0.1:4222
+          PROXYMA_REQUIRE_NATS: "1"
+        run: cargo test --all-targets --all-features --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+  audit:
+    name: Dependency security audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Audit dependencies
+        run: cargo audit
