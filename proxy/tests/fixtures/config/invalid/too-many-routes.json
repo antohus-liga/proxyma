@@ -1,0 +1,467 @@
+{
+  "version": 1,
+  "schema_version": 1,
+  "config": {
+    "routes": [
+      {
+        "id": "route-0",
+        "match": {
+          "path_prefix": "/r0"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-1",
+        "match": {
+          "path_prefix": "/r1"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-2",
+        "match": {
+          "path_prefix": "/r2"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-3",
+        "match": {
+          "path_prefix": "/r3"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-4",
+        "match": {
+          "path_prefix": "/r4"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-5",
+        "match": {
+          "path_prefix": "/r5"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-6",
+        "match": {
+          "path_prefix": "/r6"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-7",
+        "match": {
+          "path_prefix": "/r7"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-8",
+        "match": {
+          "path_prefix": "/r8"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-9",
+        "match": {
+          "path_prefix": "/r9"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-10",
+        "match": {
+          "path_prefix": "/r10"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-11",
+        "match": {
+          "path_prefix": "/r11"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-12",
+        "match": {
+          "path_prefix": "/r12"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-13",
+        "match": {
+          "path_prefix": "/r13"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-14",
+        "match": {
+          "path_prefix": "/r14"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-15",
+        "match": {
+          "path_prefix": "/r15"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-16",
+        "match": {
+          "path_prefix": "/r16"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-17",
+        "match": {
+          "path_prefix": "/r17"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-18",
+        "match": {
+          "path_prefix": "/r18"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-19",
+        "match": {
+          "path_prefix": "/r19"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-20",
+        "match": {
+          "path_prefix": "/r20"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-21",
+        "match": {
+          "path_prefix": "/r21"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-22",
+        "match": {
+          "path_prefix": "/r22"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-23",
+        "match": {
+          "path_prefix": "/r23"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-24",
+        "match": {
+          "path_prefix": "/r24"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-25",
+        "match": {
+          "path_prefix": "/r25"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-26",
+        "match": {
+          "path_prefix": "/r26"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-27",
+        "match": {
+          "path_prefix": "/r27"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-28",
+        "match": {
+          "path_prefix": "/r28"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-29",
+        "match": {
+          "path_prefix": "/r29"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-30",
+        "match": {
+          "path_prefix": "/r30"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-31",
+        "match": {
+          "path_prefix": "/r31"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-32",
+        "match": {
+          "path_prefix": "/r32"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-33",
+        "match": {
+          "path_prefix": "/r33"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-34",
+        "match": {
+          "path_prefix": "/r34"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-35",
+        "match": {
+          "path_prefix": "/r35"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-36",
+        "match": {
+          "path_prefix": "/r36"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-37",
+        "match": {
+          "path_prefix": "/r37"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-38",
+        "match": {
+          "path_prefix": "/r38"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-39",
+        "match": {
+          "path_prefix": "/r39"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-40",
+        "match": {
+          "path_prefix": "/r40"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-41",
+        "match": {
+          "path_prefix": "/r41"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-42",
+        "match": {
+          "path_prefix": "/r42"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-43",
+        "match": {
+          "path_prefix": "/r43"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-44",
+        "match": {
+          "path_prefix": "/r44"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-45",
+        "match": {
+          "path_prefix": "/r45"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-46",
+        "match": {
+          "path_prefix": "/r46"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-47",
+        "match": {
+          "path_prefix": "/r47"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-48",
+        "match": {
+          "path_prefix": "/r48"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-49",
+        "match": {
+          "path_prefix": "/r49"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      },
+      {
+        "id": "route-50",
+        "match": {
+          "path_prefix": "/r50"
+        },
+        "upstream": {
+          "url": "http://example.com"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "version": 7,
+  "schema_version": 1,
+  "config": {
+    "client_ip": {
+      "source": "connection"
+    },
+    "trusted_ips": ["203.0.113.10", "10.0.0.0/24"],
+    "routes": [
+      {
+        "id": "users-api",
+        "name": "Users API",
+        "match": {
+          "path_prefix": "/api/users",
+          "methods": ["GET", "POST"]
+        },
+        "upstream": {
+          "url": "https://users.internal.example.com",
+          "timeout_ms": 10000
+        },
+        "strip_prefix": false,
+        "rate_limit": {
+          "requests": 30,
+          "per": "minute"
+        }
+      },
+      {
+        "id": "everything-else",
+        "name": "Main app",
+        "match": { "path_prefix": "/" },
+        "upstream": { "url": "https://app.internal.example.com" }
+      }
+    ],
+    "rate_limit": {
+      "enabled": true,
+      "requests": 100,
+      "per": "minute"
+    },
+    "detection": {
+      "enabled": true,
+      "action": "block",
+      "inspect": ["path", "query", "headers", "body"],
+      "max_body_bytes": 8192,
+      "builtin": {
+        "sql_injection": true,
+        "path_traversal": true,
+        "xss": true,
+        "command_injection": true,
+        "null_bytes": true
+      },
+      "custom_sequences": [
+        {
+          "name": "Block a known scanner string",
+          "type": "text",
+          "value": "sqlmap",
+          "case_insensitive": true
+        },
+        {
+          "name": "Suspicious byte pattern",
+          "type": "hex",
+          "value": "0d0a0d0a"
+        }
+      ]
+    },
+    "auto_block": {
+      "enabled": true,
+      "rules": [
+        {
+          "on": "rate_limit_exceeded",
+          "threshold": 10,
+          "window_seconds": 60,
+          "ban_seconds": 900
+        },
+        {
+          "on": "malicious_request",
+          "threshold": 3,
+          "window_seconds": 300,
+          "ban_seconds": 86400
+        }
+      ]
+    }
+  }
+}

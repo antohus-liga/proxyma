@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "schema_version": 1,
+  "config": {
+    "detection": {
+      "custom_sequences": [
+        {
+          "name": "odd length",
+          "type": "hex",
+          "value": "0d0a0"
+        }
+      ]
+    }
+  }
+}

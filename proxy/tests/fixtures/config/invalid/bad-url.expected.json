@@ -1,0 +1,5 @@
+{
+  "errors": [
+    { "path": "/routes/0/upstream/url", "message": "valid http or https URL" }
+  ]
+}

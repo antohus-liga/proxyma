@@ -1,0 +1,5 @@
+{
+  "errors": [
+    { "path": "/detection/custom_sequences/0/value", "message": "even number of digits" }
+  ]
+}

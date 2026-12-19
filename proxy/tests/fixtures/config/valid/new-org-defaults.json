@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "schema_version": 1,
+  "config": {
+    "client_ip": { "source": "connection" },
+    "trusted_ips": [],
+    "routes": [],
+    "rate_limit": { "enabled": true, "requests": 100, "per": "minute" },
+    "detection": {
+      "enabled": true,
+      "action": "log",
+      "inspect": ["path", "query", "headers", "body"],
+      "max_body_bytes": 8192,
+      "builtin": {
+        "sql_injection": true,
+        "path_traversal": true,
+        "xss": true,
+        "command_injection": true,
+        "null_bytes": true
+      },
+      "custom_sequences": []
+    },
+    "auto_block": { "enabled": false, "rules": [] }
+  }
+}

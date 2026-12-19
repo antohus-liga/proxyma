@@ -5,6 +5,8 @@
 //! environment contract.
 
 pub mod client_ip;
+pub mod config;
+pub mod detection;
 pub mod error;
 pub mod log_entry;
 pub mod settings;
