@@ -274,6 +274,16 @@ pub enum AutoBlockTrigger {
     MaliciousRequest,
 }
 
+impl AutoBlockTrigger {
+    /// The wire name used in config, ban records, events and logs.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RateLimitExceeded => "rate_limit_exceeded",
+            Self::MaliciousRequest => "malicious_request",
+        }
+    }
+}
+
 /// One automatic-ban rule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

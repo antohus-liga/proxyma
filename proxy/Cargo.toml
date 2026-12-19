@@ -55,7 +55,7 @@ percent-encoding = "2.3"
 
 # IDs and time
 ulid = { version = "3", features = ["serde"] }
-time = { version = "0.3.55", features = ["formatting", "macros"] }
+time = { version = "0.3.55", features = ["formatting", "macros", "parsing", "serde"] }
 
 # Observability and errors
 tracing = "0.1"
