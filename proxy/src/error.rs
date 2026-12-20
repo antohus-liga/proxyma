@@ -21,6 +21,22 @@ pub enum Error {
     /// The upstream policy configuration was invalid.
     #[error(transparent)]
     UpstreamPolicy(#[from] crate::upstream_policy::PolicyError),
+
+    /// The upstream HTTP client could not be built.
+    #[error(transparent)]
+    UpstreamClient(#[from] crate::http::client::ClientError),
+
+    /// A configuration file could not be read, validated or compiled.
+    #[error("config file error: {0}")]
+    ConfigFile(String),
+
+    /// The process is listening for signals or binding its listener failed.
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    /// The selected runtime mode is not available in this build.
+    #[error("unsupported mode: {0}")]
+    UnsupportedMode(String),
 }
 
 /// Convenience result alias used across the crate.

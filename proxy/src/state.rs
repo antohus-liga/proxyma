@@ -1,19 +1,39 @@
 //! Shared runtime state that survives config swaps.
 //!
 //! The config snapshot is immutable and swapped atomically. Counters, bans,
-//! organisation identity and startup time live here, outside that snapshot, so
-//! reloading config does not reset policy state.
+//! organisation identity, the upstream client, log/event channels and startup
+//! time live here, outside that snapshot, so reloading config does not reset
+//! policy state or drop pooled connections.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::auto_block::AutoBlockStore;
-use crate::bans::BanStore;
+use crate::bans::{BanRecord, BanStore};
 use crate::config::compile::RuntimeConfig;
 use crate::config::runtime::ConfigStore;
+use crate::http::client::UpstreamClient;
+use crate::log_entry::LogEntry;
 use crate::rate_limit::RateLimitStore;
+
+/// Dependencies and bounds used to construct [`SharedState`].
+pub struct SharedStateOptions {
+    /// Organisation UUID used in NATS subjects and log entries.
+    pub org_id: String,
+    /// Maximum entries in each rate-limit/violation counter map.
+    pub rate_limit_capacity: usize,
+    /// Maximum active bans.
+    pub ban_cap: usize,
+    /// Pooled upstream client shared across config swaps.
+    pub http_client: UpstreamClient,
+    /// Bounded request-log channel.
+    pub log_tx: mpsc::Sender<LogEntry>,
+    /// Bounded automatic-ban event channel.
+    pub event_tx: mpsc::Sender<BanRecord>,
+}
 
 /// State shared by the request pipeline and background tasks.
 pub struct SharedState {
@@ -21,24 +41,25 @@ pub struct SharedState {
     rate_limits: RateLimitStore,
     auto_block: AutoBlockStore,
     bans: BanStore,
+    http_client: UpstreamClient,
+    log_tx: mpsc::Sender<LogEntry>,
+    event_tx: mpsc::Sender<BanRecord>,
     org_id: Arc<str>,
     started_at: Instant,
 }
 
 impl SharedState {
-    /// Builds shared state from the startup config and bounded-store limits.
-    pub fn new(
-        initial_config: RuntimeConfig,
-        org_id: impl Into<Arc<str>>,
-        rate_limit_capacity: usize,
-        ban_cap: usize,
-    ) -> Self {
+    /// Builds shared state from the startup config and runtime dependencies.
+    pub fn new(initial_config: RuntimeConfig, options: SharedStateOptions) -> Self {
         Self {
             config: ConfigStore::new(initial_config),
-            rate_limits: RateLimitStore::new(rate_limit_capacity),
-            auto_block: AutoBlockStore::new(rate_limit_capacity),
-            bans: BanStore::new(ban_cap),
-            org_id: org_id.into(),
+            rate_limits: RateLimitStore::new(options.rate_limit_capacity),
+            auto_block: AutoBlockStore::new(options.rate_limit_capacity),
+            bans: BanStore::new(options.ban_cap),
+            http_client: options.http_client,
+            log_tx: options.log_tx,
+            event_tx: options.event_tx,
+            org_id: options.org_id.into(),
             started_at: Instant::now(),
         }
     }
@@ -75,6 +96,21 @@ impl SharedState {
         &self.bans
     }
 
+    /// Pooled upstream HTTP client.
+    pub fn http_client(&self) -> &UpstreamClient {
+        &self.http_client
+    }
+
+    /// Bounded request-log channel sender.
+    pub fn log_tx(&self) -> &mpsc::Sender<LogEntry> {
+        &self.log_tx
+    }
+
+    /// Bounded automatic-ban event channel sender.
+    pub fn event_tx(&self) -> &mpsc::Sender<BanRecord> {
+        &self.event_tx
+    }
+
     /// Organisation UUID used to build NATS subjects and KV keys.
     pub fn org_id(&self) -> &str {
         &self.org_id
@@ -98,7 +134,9 @@ mod tests {
     use crate::config::compile::{CompiledAutoBlock, CompiledRoute, RateLimit, RouteRateLimit};
     use crate::config::model::DetectionConfig;
     use crate::detection::CompiledDetection;
+    use crate::http::client::UpstreamClient;
     use crate::rate_limit::RateLimitOutcome;
+    use crate::upstream_policy::{UpstreamPolicy, UpstreamPolicyConfig};
 
     fn route(id: &str) -> CompiledRoute {
         CompiledRoute {
@@ -131,10 +169,48 @@ mod tests {
         }
     }
 
+    fn state(
+        initial: RuntimeConfig,
+    ) -> (
+        SharedState,
+        mpsc::Receiver<LogEntry>,
+        mpsc::Receiver<BanRecord>,
+    ) {
+        let policy = Arc::new(
+            UpstreamPolicy::new(UpstreamPolicyConfig {
+                allow_private_upstreams: true,
+                rewrite_localhost: false,
+                host_gateway: "host.docker.internal".into(),
+                upstream_deny: Vec::new(),
+                listen_addr: "127.0.0.1:0".parse().unwrap(),
+            })
+            .unwrap(),
+        );
+        let client =
+            UpstreamClient::new(policy, Duration::from_secs(1), Duration::from_secs(30)).unwrap();
+        let (log_tx, log_rx) = mpsc::channel(16);
+        let (event_tx, event_rx) = mpsc::channel(16);
+        (
+            SharedState::new(
+                initial,
+                SharedStateOptions {
+                    org_id: "org-1".into(),
+                    rate_limit_capacity: 100,
+                    ban_cap: 100,
+                    http_client: client,
+                    log_tx,
+                    event_tx,
+                },
+            ),
+            log_rx,
+            event_rx,
+        )
+    }
+
     #[tokio::test(start_paused = true)]
     async fn config_swaps_keep_counters_and_bans_and_prune_removed_routes() {
         let old_route = route("api");
-        let state = SharedState::new(runtime(1, vec![old_route.clone()]), "org-1", 100, 100);
+        let (state, _log_rx, _event_rx) = state(runtime(1, vec![old_route.clone()]));
         let ip: IpAddr = "203.0.113.10".parse().unwrap();
         let now = Instant::now();
 
@@ -183,5 +259,13 @@ mod tests {
                 .check(&state.config().load(), &old_route, ip, now),
             RateLimitOutcome::Allowed
         );
+    }
+
+    #[test]
+    fn channels_and_client_are_accessible() {
+        let (state, _log_rx, _event_rx) = state(runtime(1, Vec::new()));
+        assert!(!state.log_tx().is_closed());
+        assert!(!state.event_tx().is_closed());
+        let _ = state.http_client();
     }
 }

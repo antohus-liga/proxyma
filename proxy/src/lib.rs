@@ -4,12 +4,14 @@
 //! `docs/nats-contract.md` for the backend interface and `docs/configuration.md` for the
 //! environment contract.
 
+pub mod app;
 pub mod auto_block;
 pub mod bans;
 pub mod client_ip;
 pub mod config;
 pub mod detection;
 pub mod error;
+pub mod http;
 pub mod log_entry;
 pub mod rate_limit;
 pub mod routing;
