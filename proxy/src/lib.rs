@@ -13,6 +13,7 @@ pub mod detection;
 pub mod error;
 pub mod http;
 pub mod log_entry;
+pub mod nats;
 pub mod rate_limit;
 pub mod routing;
 pub mod settings;

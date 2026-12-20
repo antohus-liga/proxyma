@@ -34,6 +34,14 @@ pub enum Error {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
+    /// NATS setup or connection configuration failed.
+    #[error("NATS error: {0}")]
+    Nats(String),
+
+    /// A supervised background task failed or exited unexpectedly.
+    #[error("background task failed: {0}")]
+    Background(String),
+
     /// The selected runtime mode is not available in this build.
     #[error("unsupported mode: {0}")]
     UnsupportedMode(String),

@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod nats;
+
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
