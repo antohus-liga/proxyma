@@ -858,12 +858,17 @@ async fn reconnect_resyncs_config_and_bans_flushes_bounded_logs_and_resumes_hear
 
     let (status, body) = get_as(proxy.addr, "203.0.113.200", "/v3").await;
     assert_eq!((status, body.as_str()), (200, "three"));
-    let (status, body) = get_as(proxy.addr, "203.0.113.201", "/fence").await;
-    assert_eq!((status, body.as_str()), (200, "three"));
 
     let deadline = tokio::time::Instant::now() + WAIT;
     let mut buffered_paths = Vec::new();
     loop {
+        // Keep issuing the fence request. Early attempts can be dropped while
+        // the one-slot log buffer is occupied by an outage entry or an
+        // in-flight JetStream publish retry. Once the backlog drains, a fence
+        // entry will be accepted and observed.
+        let (status, body) = get_as(proxy.addr, "203.0.113.201", "/fence").await;
+        assert_eq!((status, body.as_str()), (200, "three"));
+
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         let log: Value = next_json(&mut logs, remaining, "post-reconnect log").await;
         let path = log["path"].as_str().unwrap_or_default();
