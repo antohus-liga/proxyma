@@ -1,7 +1,7 @@
 # Proxyma proxy
 
-> Status: design stage. The Rust code in this directory is still the Cargo scaffold and dependency setup. This
-> document and the documents under [`docs/`](docs/) describe the intended proxy, not working code.
+> Status: implemented. The proxy covers the Rust data plane and NATS integration described in
+> [`docs/architecture.md`](docs/architecture.md) and [`docs/nats-contract.md`](docs/nats-contract.md).
 
 The Proxyma proxy is the data-plane component: one small Rust process per organisation that forwards traffic,
 applies rate limits and detection rules, enforces IP bans, and reports request logs, config acknowledgements and
@@ -30,8 +30,9 @@ The proxy never reads or writes a database and never talks to another organisati
 
 ## Status
 
-Design stage. The implementation milestones are M1, M2, M3 and M6 in the root [roadmap](../docs/roadmap.md).
-The package layout, runtime model and crate choices are recorded in [docs/architecture.md](docs/architecture.md).
+The proxy covers the proxy side of M1, M2, M3 and M6 in the root [roadmap](../docs/roadmap.md). The package
+layout, runtime model and crate choices are recorded in [docs/architecture.md](docs/architecture.md). The
+backend control plane and container orchestration are still being built.
 
 ## Build
 
@@ -65,7 +66,24 @@ cargo run
 The default listener is `0.0.0.0:8080`. The full environment contract is in
 [docs/configuration.md](docs/configuration.md).
 
-For local development the proxy will also accept a JSON config file instead of a NATS config consumer:
+## Local environment
+
+[`.env.example`](.env.example) documents the local development settings; copy it to `.env` and adjust values
+as needed. The proxy reads process environment variables, not the file itself, so load it before running:
+
+```bash
+cd proxy
+set -a
+. ./.env
+set +a
+cargo run
+```
+
+The local defaults point at the infrastructure from the root `docker-compose.yml`. In NATS mode the backend
+must first create the `CONFIG` stream and `config_<org_id>` consumer; without them the proxy stays up but does
+not start its listener. For standalone development, set `PROXYMA_CONFIG_FILE` and unset `PROXYMA_NATS_URL`.
+
+For local development the proxy also accepts a JSON config file instead of a NATS config consumer:
 
 ```bash
 export PROXYMA_ORG_ID=00000000-0000-0000-0000-000000000000
@@ -79,18 +97,30 @@ file mode, because there is no backend config message to acknowledge.
 
 ## Docker
 
-The image will be built from this directory once the Dockerfile lands in M1:
+Build the image from the repository root:
 
 ```bash
 docker build -t proxyma-proxy ./proxy
-docker run --rm -p 8080:8080 \
-  -e PROXYMA_ORG_ID=00000000-0000-0000-0000-000000000000 \
-  -e PROXYMA_NATS_URL=nats://nats:4222 \
+```
+
+The image is a small Debian runtime with CA certificates, runs as non-root UID/GID `65532`, listens on
+`0.0.0.0:8080`, and writes only to stdout. It works with a read-only root filesystem and all capabilities
+dropped.
+
+Run standalone with a development config file:
+
+```bash
+docker run --rm -p 127.0.0.1:8080:8080 \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -v "$PWD/proxy/tests/fixtures/config/valid/new-org-defaults.json:/dev-config.json:ro,Z" \
+  -e PROXYMA_ORG_ID=00000000-0000-0000-0000-000000000001 \
+  -e PROXYMA_CONFIG_FILE=/dev-config.json \
   proxyma-proxy
 ```
 
-The container runs as a non-root user and does not need a writable root filesystem. The proxy only writes to
-stdout, so the root filesystem can be mounted read-only.
+In production the backend starts the container, passes `PROXYMA_ORG_ID`, the NATS URL and credentials, and
+sets `PROXYMA_UPSTREAM_DENY`. Attach proxy containers to the Compose `proxyma-data` network to reach NATS at
+`nats://nats:4222` without gaining access to PostgreSQL or ClickHouse.
 
 ## Layout
 
@@ -98,6 +128,9 @@ stdout, so the root filesystem can be mounted read-only.
 proxy/
 ├── Cargo.toml
 ├── Cargo.lock
+├── Dockerfile
+├── .dockerignore
+├── .env.example      # local development settings; copy to ignored .env
 ├── rust-toolchain.toml
 ├── src/
 │   ├── main.rs          # thin entry point
@@ -106,7 +139,7 @@ proxy/
 │   ├── http/            # server, request pipeline, forwarding, bodies
 │   ├── detection/       # built-in and custom literal matchers
 │   └── nats/            # config, acks, logs, heartbeat, bans, events
-├── schema/              # config JSON Schema (planned)
+├── schema/              # config JSON Schema
 ├── tests/               # integration tests and shared fixtures
 └── docs/                # implementation docs
 ```
