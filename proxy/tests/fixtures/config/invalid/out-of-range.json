@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "schema_version": 1,
+  "config": {
+    "rate_limit": { "requests": 0 },
+    "detection": { "max_body_bytes": 65537 },
+    "auto_block": {
+      "rules": [
+        {
+          "on": "malicious_request",
+          "threshold": 1,
+          "window_seconds": 1,
+          "ban_seconds": 0
+        }
+      ]
+    }
+  }
+}

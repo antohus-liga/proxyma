@@ -1,0 +1,262 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://proxyma.local/schema/config.schema.json",
+  "title": "Proxyma proxy configuration document",
+  "description": "The config document inside the org config envelope. It is validated by both the backend and the proxy.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "client_ip": {
+      "$ref": "#/$defs/client_ip"
+    },
+    "trusted_ips": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "routes": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/route"
+      }
+    },
+    "rate_limit": {
+      "$ref": "#/$defs/rate_limit"
+    },
+    "detection": {
+      "$ref": "#/$defs/detection"
+    },
+    "auto_block": {
+      "$ref": "#/$defs/auto_block"
+    }
+  },
+  "$defs": {
+    "client_ip": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": ["connection", "x_forwarded_for"],
+          "default": "connection"
+        }
+      }
+    },
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "match", "upstream"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "match": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path_prefix"],
+          "properties": {
+            "path_prefix": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^/"
+            },
+            "methods": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "upstream": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["url"],
+          "properties": {
+            "url": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timeout_ms": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 120000,
+              "default": 30000
+            }
+          }
+        },
+        "strip_prefix": {
+          "type": "boolean",
+          "default": false
+        },
+        "rate_limit": {
+          "$ref": "#/$defs/rate_limit"
+        }
+      }
+    },
+    "rate_limit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "requests": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000,
+          "default": 100
+        },
+        "per": {
+          "type": "string",
+          "enum": ["second", "minute", "hour"],
+          "default": "minute"
+        }
+      }
+    },
+    "detection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "action": {
+          "type": "string",
+          "enum": ["block", "log"],
+          "default": "block"
+        },
+        "inspect": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["path", "query", "headers", "body"]
+          },
+          "default": ["path", "query", "headers", "body"]
+        },
+        "max_body_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65536,
+          "default": 8192
+        },
+        "builtin": {
+          "$ref": "#/$defs/builtin"
+        },
+        "custom_sequences": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/custom_sequence"
+          }
+        }
+      }
+    },
+    "builtin": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sql_injection": {
+          "type": "boolean",
+          "default": true
+        },
+        "path_traversal": {
+          "type": "boolean",
+          "default": true
+        },
+        "xss": {
+          "type": "boolean",
+          "default": true
+        },
+        "command_injection": {
+          "type": "boolean",
+          "default": true
+        },
+        "null_bytes": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "custom_sequence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type", "value"],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["text", "hex"]
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "case_insensitive": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "auto_block": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/auto_block_rule"
+          }
+        }
+      }
+    },
+    "auto_block_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["on", "threshold", "window_seconds", "ban_seconds"],
+      "properties": {
+        "on": {
+          "type": "string",
+          "enum": ["rate_limit_exceeded", "malicious_request"]
+        },
+        "threshold": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "window_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "ban_seconds": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "maximum": 2592000
+        }
+      }
+    }
+  }
+}

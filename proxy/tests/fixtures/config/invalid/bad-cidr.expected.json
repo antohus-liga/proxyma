@@ -1,0 +1,5 @@
+{
+  "errors": [
+    { "path": "/trusted_ips/0", "message": "valid IP address or CIDR" }
+  ]
+}

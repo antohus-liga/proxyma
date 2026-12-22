@@ -1,0 +1,7 @@
+{
+  "errors": [
+    { "path": "/rate_limit/requests", "message": "less than the minimum of 1" },
+    { "path": "/detection/max_body_bytes", "message": "greater than the maximum of 65536" },
+    { "path": "/auto_block/rules/0/ban_seconds", "message": "between 1 and 2592000" }
+  ]
+}

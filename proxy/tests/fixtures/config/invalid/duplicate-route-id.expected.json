@@ -1,0 +1,5 @@
+{
+  "errors": [
+    { "path": "/routes/1/id", "message": "route id must be unique" }
+  ]
+}

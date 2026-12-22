@@ -1,0 +1,80 @@
+[package]
+name = "proxyma-proxy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "The per-organisation reverse proxy for Proxyma"
+license = "MIT"
+repository = "https://github.com/antohus-liga/proxyma"
+readme = "README.md"
+publish = false
+
+[lib]
+name = "proxyma_proxy"
+path = "src/lib.rs"
+
+[[bin]]
+name = "proxyma-proxy"
+path = "src/main.rs"
+
+[dependencies]
+# Async runtime and task control
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "signal", "sync"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+futures-util = "0.3"
+pin-project-lite = "0.2.19"
+
+# HTTP server and client
+hyper = { version = "1", features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "server-graceful", "http1", "tokio"] }
+http = "1"
+http-body = "1"
+http-body-util = "0.1"
+bytes = "1"
+tower-service = "0.3"
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "native-tokio", "ring", "rustls-native-certs", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+url = "2"
+
+# Config and serialization
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+jsonschema = { version = "0.63", default-features = false, features = ["idna"] }
+
+# NATS
+async-nats = "0.53"
+
+# Shared state and bounds
+arc-swap = "1"
+moka = { version = "0.12", features = ["sync"] }
+dashmap = "6.2"
+ipnet = "2"
+
+# Detection
+aho-corasick = "1.1"
+percent-encoding = "2.3"
+
+# IDs and time
+ulid = { version = "3", features = ["serde"] }
+time = { version = "0.3.55", features = ["formatting", "macros", "parsing", "serde"] }
+
+# Observability and errors
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+thiserror = "2"
+anyhow = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+axum = "0.8"
+tempfile = "3"
+testcontainers = "0.27"
+testcontainers-modules = { version = "0.15", features = ["nats"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

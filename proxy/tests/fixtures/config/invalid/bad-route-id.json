@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "schema_version": 1,
+  "config": {
+    "routes": [
+      {
+        "id": "bad id",
+        "match": { "path_prefix": "/api" },
+        "upstream": { "url": "http://example.com" }
+      }
+    ]
+  }
+}
