@@ -7,7 +7,7 @@ services:
     environment:
       POSTGRES_DB: proxyma_db
       POSTGRES_USER: proxyma_u
-      POSTGRES_PASSWORD: change-me
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in backend/.env}
     ports:
       # Infrastructure is bound to loopback so it is not exposed to the LAN.
       - "127.0.0.1:5432:5432"
