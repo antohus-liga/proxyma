@@ -70,7 +70,7 @@ This is the most important milestone. Everything after it is improving a system 
 
 ### M2: Proxy features
 
-**Goal:** the proxy does what the product promises. Can be built with a local JSON file for config, independent of the backend.
+**Goal:** the proxy does what the product promises, and the dashboard exposes those settings structurally. The proxy can be built with a local JSON file for config, independent of the backend.
 
 - 📝 Route matching: first match wins, path prefix, methods, `strip_prefix`, timeouts, forwarded headers
 - 📝 **Hot reload with `ArcSwap`**: validate, compile, swap, one snapshot per request, state kept outside the snapshot (see [`proxy-config.md`](proxy-config.md#12-applying-a-config-without-a-restart))
@@ -81,8 +81,10 @@ This is the most important milestone. Everything after it is improving a system 
 - 📝 Upstream rules: `localhost` mapping, deny list, address check at connect time
 - 📝 Request hardening: header and body limits, timeouts, hop-by-hop header handling
 - 📝 Config validation matching [`proxy-config.md`](proxy-config.md#10-validation-rules), with JSON Pointer errors
+- 📝 **Dashboard:** structured routes list/editor replacing the M1 plain JSON editor: add, edit, duplicate, delete and reorder routes, with route fields and per-route rate limits
+- 📝 **Dashboard:** schema-driven forms for rate limits, detection, auto-block, trusted IPs and client IP
 
-**Done when:** the full example config from `proxy-config.md` works, a config can be swapped under load without failed requests, and a simple load test shows the proxy is stable.
+**Done when:** the full example config from `proxy-config.md` works, the dashboard can build the same config without hand-editing JSON, a config can be swapped under load without failed requests, and a simple load test shows the proxy is stable.
 
 ### M3: Reliable, isolated control channel
 
