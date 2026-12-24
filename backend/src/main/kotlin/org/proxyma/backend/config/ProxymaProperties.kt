@@ -12,6 +12,19 @@ data class ProxymaProperties(
 	val nats: NatsProperties = NatsProperties(),
 	val docker: DockerProperties = DockerProperties(),
 	val proxy: ProxyProperties = ProxyProperties(),
+	val config: ConfigProperties = ConfigProperties(),
+	val stream: StreamProperties = StreamProperties(),
+)
+
+data class ConfigProperties(
+	val writeRateLimitPerMinute: Int = 30,
+)
+
+data class StreamProperties(
+	val ticketTtl: Duration = Duration.ofSeconds(30),
+	val ticketRateLimitPerMinute: Int = 30,
+	val revalidateInterval: Duration = Duration.ofSeconds(1),
+	val heartbeatInterval: Duration = Duration.ofSeconds(15),
 )
 
 data class NatsProperties(

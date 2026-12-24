@@ -6,9 +6,20 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.proxyma.backend.config.ProxymaProperties
 import org.proxyma.backend.organisation.OrgState
 import org.proxyma.backend.organisation.OrganisationRepository
+import org.proxyma.backend.proxy.OrgProvisioner
+import org.proxyma.backend.proxy.ProxyContainerInfo
+import org.proxyma.backend.proxy.ProxyContainerRuntime
+import org.proxyma.backend.proxy.ProxyContainerSpec
+import org.proxyma.backend.proxy.ProxyContainerSpecFactory
+import org.proxyma.backend.proxy.ProxyControlPlane
+import org.proxyma.backend.proxy.ProxyLifecycleScheduler
 import org.proxyma.backend.proxy.ProxyStatusHandler
+import org.proxyma.backend.stream.LiveEventBroker
+import org.proxyma.backend.stream.LogFilters
+import org.proxyma.backend.stream.StreamEvent
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.JdbcTemplate
 import tools.jackson.databind.ObjectMapper
@@ -17,6 +28,8 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 class ProxyStatusHandlerIntegrationTest : IntegrationTestBase() {
 
@@ -176,6 +189,9 @@ class ProxyStatusHandlerIntegrationTest : IntegrationTestBase() {
 			"{\"version\":2,\"status\":\"rejected\",\"errors\":[{\"path\":\"/a\"}]}".toByteArray(),
 			"{\"version\":2,\"status\":\"rejected\",\"errors\":[{\"path\":1,\"message\":\"x\"}]}".toByteArray(),
 			"{\"version\":2,\"status\":\"applied\",\"pad\":\"${"x".repeat(ProxyStatusHandler.MAX_ACK_BYTES)}\"}".toByteArray(),
+			"{\"version\":2,\"status\":\"applied\",\"status\":\"applied\"}".toByteArray(),
+			"{\"version\":2,\"status\":\"applied\"} {}".toByteArray(),
+			byteArrayOf(0xC3.toByte()),
 		)
 		badPayloads.forEach { handler().handleAck(subject, it) }
 
@@ -266,6 +282,9 @@ class ProxyStatusHandlerIntegrationTest : IntegrationTestBase() {
 			"{\"config_version\":\"1\",\"uptime_seconds\":1}".toByteArray(),
 			"{\"config_version\":1.5,\"uptime_seconds\":1}".toByteArray(),
 			"{\"config_version\":1,\"uptime_seconds\":1,\"pad\":\"${"x".repeat(ProxyStatusHandler.MAX_HEARTBEAT_BYTES)}\"}".toByteArray(),
+			"{\"config_version\":1,\"uptime_seconds\":1,\"uptime_seconds\":2}".toByteArray(),
+			"{\"config_version\":1,\"uptime_seconds\":1} []".toByteArray(),
+			byteArrayOf(0xC3.toByte()),
 		)
 		badPayloads.forEach { handler().handleHeartbeat("org.$untouched.heartbeat", it) }
 		val badSubjects = listOf(
@@ -322,6 +341,171 @@ class ProxyStatusHandlerIntegrationTest : IntegrationTestBase() {
 			Boolean::class.java,
 			onlineFresh,
 		)!!)
+	}
+
+	@Test
+	fun `config status events are published only when an ack changes state`() {
+		val broker = LiveEventBroker(objectMapper)
+		val appliedOrg = insertOrg(OrgState.STARTING)
+		insertConfigs(appliedOrg, latest = 2, published = 2, applied = null)
+		val appliedEvents = subscribe(broker, appliedOrg)
+		val handler = ProxyStatusHandler(organisations, objectMapper, Clock.fixed(now, ZoneOffset.UTC), broker)
+
+		handler.handleAck("org.$appliedOrg.config.ack", """{"version":2,"status":"applied"}""".toByteArray())
+		val applied = appliedEvents.poll(2, TimeUnit.SECONDS)!!
+		assertEquals("config_status", applied.event)
+		assertNull(applied.id)
+		val appliedData = objectMapper.readTree(applied.data)
+		assertEquals(2, appliedData.get("version").asInt())
+		assertEquals("applied", appliedData.get("status").asString())
+		assertFalse(appliedData.has("errors"))
+
+		// Repeating the same ack is a no-op and emits nothing.
+		handler.handleAck("org.$appliedOrg.config.ack", """{"version":2,"status":"applied"}""".toByteArray())
+		assertNull(appliedEvents.poll(150, TimeUnit.MILLISECONDS))
+
+		val rejectedOrg = insertOrg(OrgState.ONLINE, runningVersion = 2)
+		insertConfigs(rejectedOrg, latest = 3, published = 3, applied = 2)
+		val rejectedEvents = subscribe(broker, rejectedOrg)
+		val errors = """[{"path":"/routes/0/upstream/url","message":"bad"}]"""
+		handler.handleAck(
+			"org.$rejectedOrg.config.ack",
+			"""{"version":3,"status":"rejected","errors":$errors}""".toByteArray(),
+		)
+		val rejected = rejectedEvents.poll(2, TimeUnit.SECONDS)!!
+		assertEquals("config_status", rejected.event)
+		assertNull(rejected.id)
+		val rejectedData = objectMapper.readTree(rejected.data)
+		assertEquals(3, rejectedData.get("version").asInt())
+		assertEquals("rejected", rejectedData.get("status").asString())
+		assertEquals("/routes/0/upstream/url", rejectedData.get("errors").get(0).get("path").asString())
+
+		handler.handleAck(
+			"org.$rejectedOrg.config.ack",
+			"""{"version":3,"status":"rejected","errors":$errors}""".toByteArray(),
+		)
+		assertNull(rejectedEvents.poll(150, TimeUnit.MILLISECONDS))
+		assertNull(appliedEvents.poll(50, TimeUnit.MILLISECONDS))
+	}
+
+	@Test
+	fun `proxy status events are published only on actual heartbeat transitions`() {
+		val orgId = insertOrg(OrgState.STARTING)
+		insertConfigs(orgId, latest = 2, published = 2, applied = null)
+		val broker = LiveEventBroker(objectMapper)
+		val events = subscribe(broker, orgId)
+		val handler = ProxyStatusHandler(organisations, objectMapper, Clock.fixed(now, ZoneOffset.UTC), broker)
+
+		handler.handleHeartbeat(
+			"org.$orgId.heartbeat",
+			"""{"config_version":2,"uptime_seconds":1}""".toByteArray(),
+		)
+		val online = events.poll(2, TimeUnit.SECONDS)!!
+		assertEquals("proxy_status", online.event)
+		assertNull(online.id)
+		val onlineData = objectMapper.readTree(online.data)
+		assertEquals("ONLINE", onlineData.get("state").asString())
+		assertEquals(2, onlineData.get("running_config_version").asInt())
+
+		// Same state/version and an older version are recorded but emit nothing.
+		handler.handleHeartbeat(
+			"org.$orgId.heartbeat",
+			"""{"config_version":2,"uptime_seconds":2}""".toByteArray(),
+		)
+		handler.handleHeartbeat(
+			"org.$orgId.heartbeat",
+			"""{"config_version":0,"uptime_seconds":3}""".toByteArray(),
+		)
+		assertNull(events.poll(150, TimeUnit.MILLISECONDS))
+	}
+
+	@Test
+	fun `scheduler publishes offline events for stale proxies only`() {
+		val staleOld = insertOrg(
+			OrgState.ONLINE,
+			createdAt = now.minusSeconds(120),
+			heartbeat = now.minusSeconds(60),
+			runningVersion = 1,
+		)
+		val staleStarting = insertOrg(OrgState.STARTING, createdAt = now.minusSeconds(120))
+		val fresh = insertOrg(
+			OrgState.ONLINE,
+			createdAt = now.minusSeconds(120),
+			heartbeat = now.minusSeconds(10),
+			runningVersion = 1,
+		)
+		val broker = LiveEventBroker(objectMapper)
+		val staleEvents = subscribe(broker, staleOld)
+		val startingEvents = subscribe(broker, staleStarting)
+		val freshEvents = subscribe(broker, fresh)
+
+		val properties = ProxymaProperties()
+		val controlPlane = object : ProxyControlPlane {
+			override fun ensureTopology() = Unit
+			override fun ensureConfigConsumer(orgId: UUID) = Unit
+			override fun publishConfig(orgId: UUID, version: Int, schemaVersion: Int, documentJson: String) = Unit
+			override fun ensureSubscriptions(
+				onAck: (String, ByteArray) -> Unit,
+				onHeartbeat: (String, ByteArray) -> Unit,
+			) = Unit
+		}
+		val runtime = object : ProxyContainerRuntime {
+			override fun find(containerName: String): ProxyContainerInfo? = null
+			override fun createAndStart(spec: ProxyContainerSpec) =
+				ProxyContainerInfo("container-${spec.orgId}", spec.containerName, true, spec.labels)
+			override fun start(containerId: String) = Unit
+			override fun remove(containerId: String) = Unit
+			override fun listManaged(): List<ProxyContainerInfo> = emptyList()
+		}
+		val clock = Clock.fixed(now, ZoneOffset.UTC)
+		val provisioner = OrgProvisioner(
+			organisations = organisations,
+			controlPlane = controlPlane,
+			runtime = runtime,
+			specFactory = ProxyContainerSpecFactory(properties),
+			properties = properties,
+			clock = clock,
+		)
+		val scheduler = ProxyLifecycleScheduler(
+			properties = properties,
+			controlPlane = controlPlane,
+			statusHandler = ProxyStatusHandler(organisations, objectMapper, clock),
+			provisioner = provisioner,
+			organisations = organisations,
+			clock = clock,
+			logHandler = null,
+			events = broker,
+		)
+
+		scheduler.reconcile()
+
+		val offline = staleEvents.poll(2, TimeUnit.SECONDS)!!
+		assertEquals("proxy_status", offline.event)
+		assertNull(offline.id)
+		val offlineData = objectMapper.readTree(offline.data)
+		assertEquals("OFFLINE", offlineData.get("state").asString())
+		assertFalse(offlineData.has("running_config_version"))
+
+		val startingOffline = startingEvents.poll(2, TimeUnit.SECONDS)!!
+		assertEquals(
+			"OFFLINE",
+			objectMapper.readTree(startingOffline.data).get("state").asString(),
+		)
+		assertNull(freshEvents.poll(150, TimeUnit.MILLISECONDS))
+		assertEquals("ONLINE", stateOf(fresh))
+		// The stale rows were updated; reconciliation may move them to STARTING
+		// when it provisions a replacement, but the offline transition happened.
+		assertNotNull(jdbc.queryForObject(
+			"SELECT last_heartbeat_at FROM organisations WHERE id = ?",
+			Timestamp::class.java,
+			staleOld,
+		))
+	}
+
+	private fun subscribe(broker: LiveEventBroker, orgId: UUID): LinkedBlockingQueue<StreamEvent> {
+		val queue = LinkedBlockingQueue<StreamEvent>()
+		broker.subscribe(orgId, LogFilters.NONE, { queue.offer(it) }, {})
+		return queue
 	}
 
 	private fun handler(): ProxyStatusHandler =

@@ -27,6 +27,7 @@ object ApiProblem {
 		detail: String,
 		instance: String,
 		errors: List<ApiError> = emptyList(),
+		extras: Map<String, Any?> = emptyMap(),
 	): Map<String, Any?> = buildMap {
 		put("type", "about:blank")
 		put("title", titleFor(status))
@@ -37,6 +38,7 @@ object ApiProblem {
 		if (errors.isNotEmpty()) {
 			put("errors", errors)
 		}
+		extras.forEach { (name, value) -> put(name, value) }
 	}
 
 	fun titleFor(status: HttpStatusCode): String =

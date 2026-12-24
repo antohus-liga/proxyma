@@ -93,6 +93,9 @@ class AdminAccessFilter(
 			email = user.email,
 			displayName = user.displayName,
 			platformAdmin = true,
+			sessionId = (authentication.token.claims["sid"] as? String)
+				?.let { raw -> runCatching { UUID.fromString(raw) }.getOrNull() },
+			tokenVersion = tokenVersion,
 		)
 		val replacement = UsernamePasswordAuthenticationToken(
 			principal,

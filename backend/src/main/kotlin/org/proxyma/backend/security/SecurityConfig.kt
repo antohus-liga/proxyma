@@ -45,6 +45,9 @@ class SecurityConfig {
 					"/api/v1/auth/logout",
 				).permitAll()
 				authorize.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+				// EventSource cannot send an Authorization header; the stream
+				// endpoint authenticates itself with a single-use ticket.
+				authorize.requestMatchers(HttpMethod.GET, "/api/v1/orgs/*/stream").permitAll()
 				authorize.requestMatchers(
 					AdminAccessFilter.ADMIN_PATH,
 					"${AdminAccessFilter.ADMIN_PATH}/**",

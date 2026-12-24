@@ -93,7 +93,7 @@ class AuthService(
 			throw accountSuspended()
 		}
 
-		val access = jwtService.issueAccessToken(user)
+		val access = jwtService.issueAccessToken(user, rotation.familyId)
 		return AuthResult(
 			response = LoginResponse(
 				accessToken = access.value,
@@ -180,12 +180,13 @@ class AuthService(
 	}
 
 	private fun issue(user: User, userAgent: String?, ip: InetAddress?): AuthResult {
-		val access = jwtService.issueAccessToken(user)
+		// Create the session family first so the access token can carry its ID.
 		val refresh = refreshTokens.issue(
 			userId = user.id,
 			userAgent = userAgent,
 			ip = ip,
 		)
+		val access = jwtService.issueAccessToken(user, refresh.familyId)
 		return AuthResult(
 			response = LoginResponse(
 				accessToken = access.value,

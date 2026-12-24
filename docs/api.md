@@ -1,6 +1,8 @@
 # API reference
 
-> Status: design stage. This is the intended contract between the dashboard and the backend. Field names and endpoints may change while the project is being built, and this file should change with them.
+> Status: design stage, with the M1 walking-skeleton backend slice implemented. Field names and endpoints may change while the project is being built, and this file should change with them.
+>
+> **Implemented today:** auth/users, the admin API, `POST/GET /orgs`, `GET /orgs/{org_id}`, `GET/PUT /orgs/{org_id}/config`, `POST /orgs/{org_id}/config/validate`, `POST /orgs/{org_id}/stream/ticket`, `GET /orgs/{org_id}/stream`, durable `LOGS` consumption (`backend_logs`) and live SSE fan-out. Members/invitations, org rename/delete/leave, config history, bans, log search/history, org audit and ban events are design-stage. The frontend-facing exact contract is [`frontend/docs/API_CONTRACT.md`](../frontend/docs/API_CONTRACT.md).
 
 ## 1. Conventions
 
@@ -165,7 +167,9 @@ Every org the caller belongs to, with their role in each. This feeds the dashboa
 }
 ```
 
-`state` is one of `CREATING`, `STARTING`, `ONLINE`, `OFFLINE`, `DELETING` (see [`architecture.md`](architecture.md#7-flow-proxy-lifecycle)). `proxy.url` is where the org's traffic should be sent.
+`state` is one of `CREATING`, `STARTING`, `ONLINE`, `OFFLINE`, `DELETING` (see [`architecture.md`](architecture.md#7-flow-proxy-lifecycle)). `proxy.url` is where the org's traffic should be sent; it is `null` until a port is allocated. `proxy.last_heartbeat_at` and `proxy.running_config_version` are `null` until reported.
+
+**M1 implementation note:** `POST /orgs`, `GET /orgs`, `GET /orgs/{org_id}` are implemented. `GET /orgs` returns `{ items: [{ id, name, role, state }] }` ordered by `created_at, id`. The `PATCH / DELETE / leave` routes below are design-stage.
 
 ### `PATCH /orgs/{org_id}`
 
@@ -258,13 +262,15 @@ The config document is described in [`proxy-config.md`](proxy-config.md). The AP
 }
 ```
 
-The response also sets `ETag: "7"`.
+The response also sets `ETag: "7"`. Membership is checked first (`404` for outsiders). `updated_by` is `null` for the seeded default v1; `updated_at` is the latest config row's `created_at`.
 
 | `status` | Meaning |
 |---|---|
-| `applied` | The proxy confirmed the latest version |
+| `applied` | The proxy confirmed the latest version (`applied_version == version`) |
 | `pending` | Saved, waiting for the proxy to apply (or the proxy is offline) |
-| `rejected` | The proxy refused the latest version. `rejection` holds its errors, and the proxy is still running the previous version. |
+| `rejected` | The proxy refused the latest version. `rejection` holds its error array, and the proxy is still running the previous version. |
+
+**M1 implementation note:** `GET /config` and `POST /config/validate` are implemented. `rejection` is the stored proxy error array (`[{ path, message }]`) or `null`.
 
 ### `PUT /orgs/{org_id}/config`
 
@@ -281,18 +287,25 @@ If-Match: "7"
 
 | Result | When |
 |---|---|
-| `202 Accepted` | Saved as a new version. Body: `{ "version": 8, "status": "pending" }` |
-| `412 Precondition Failed` | Someone saved a newer version first. The response includes the current version so the dashboard can show a diff. |
-| `428 Precondition Required` | `If-Match` missing |
+| `202 Accepted` | Saved as a new version. Body: `{ "version": 8, "status": "pending" }`, `ETag: "8"` |
+| `200 OK` | Identical to the current config (canonically): no new version. Body: `{ "version": 7, "status": "<current status>" }`, `ETag: "7"` |
+| `412 Precondition Failed` | `If-Match` is missing the current version in a stale/conflicting or unparseable form. Response has `ETag: "<current>"` and extra field `current_version` in the problem body so the dashboard can show/merge the diff. |
+| `428 Precondition Required` | `If-Match` missing (checked before consuming the write budget) |
 | `422 Unprocessable Entity` | Config failed validation, with `errors` (see [section 12](#12-errors)) |
+| `429 Too Many Requests` | Per-org write budget exhausted (30/min default) |
 
-Saving a config that is identical to the current one creates no new version and returns `200 OK`.
+**M1 implementation details (all implemented):**
 
-The proxy later confirms or rejects the version, which the dashboard sees as a `config_status` event on the live stream (or through `GET /orgs/{org_id}/config`).
+- Membership is checked before `If-Match`, rate limits and validation, so outsiders always see `404`.
+- Writes are rate limited to 30/min per org (`proxyma.config.write-rate-limit-per-minute`). Successful `200`/`202` and `429` responses carry `RateLimit-*` headers; `429` adds `Retry-After`.
+- Validation runs the shared JSON Schema (`proxy/schema/config.schema.json`, copied to backend resources and kept byte-identical by a test) plus proxy-parity semantic checks (route id uniqueness, HTTP methods, upstream URL policy/deny list/own-listener policy, trusted IPs/CIDRs, hex sequences). A missing/non-object `config` reports `errors[0].path = ""`.
+- The write transaction locks `org_config_state` (`FOR UPDATE`), validates, inserts `org_configs` with `source = "user"`, `created_by_user_id`, `schema_version = 1`, canonical sorted-key JSON and its SHA-256 hash, and advances `latest_version`. Publishing to NATS happens AFTER_COMMIT on a background executor; the scheduler republishes anything where `published_version < latest_version`.
+- Canonical equality ignores object member order, whitespace and equivalent number spellings (`1` vs `1.0`, `-0` vs `0`); the canonical JSON is both the equality representation and the stored/hash document.
+- Saving a new version does not itself emit `config_status`; the proxy later confirms or rejects the version, which the dashboard sees as a `config_status` event on the live stream (or through `GET /orgs/{org_id}/config`).
 
 ### `POST /orgs/{org_id}/config/validate`
 
-Same body as `PUT`, no `If-Match`. Runs the same validation without saving or publishing anything.
+Same body as `PUT`, no `If-Match`. Runs the same validation without saving or publishing anything. Membership is checked first (`404` for outsiders); this endpoint is not rate limited/counted against the write budget today.
 
 ```json
 { "valid": false, "errors": [ { "path": "/routes/1/upstream/url", "message": "must be a valid http or https URL" } ] }
@@ -300,13 +313,15 @@ Same body as `PUT`, no `If-Match`. Runs the same validation without saving or pu
 
 The dashboard uses this for live feedback while the user is typing.
 
-### History
+### History (design-stage, not implemented in M1)
 
 - `GET /orgs/{org_id}/config/versions` lists versions: `{ version, created_at, created_by, status }`, newest first, paginated.
 - `GET /orgs/{org_id}/config/versions/{version}` returns the stored config for that version.
 - `POST /orgs/{org_id}/config/versions/{version}/restore` saves the old config as a **new** version (it never rewrites history) and returns `202` like `PUT`. It requires `If-Match` too.
 
 ## 7. Bans
+
+> Design-stage, not implemented in M1.
 
 The concepts are in [`architecture.md`](architecture.md) and the ban record shape is the same as in the `BANS` bucket.
 
@@ -348,6 +363,8 @@ Errors: `422` (invalid IP), `409 ALREADY_BANNED`, `409 BAN_LIMIT_REACHED` (10,00
 Lifts a ban early. `202 Accepted`. The ban row is kept as history with `removed_at` and `removed_by` set.
 
 ## 8. Logs
+
+> Design-stage: only the live SSE path (section 10) is implemented in M1. ClickHouse history/search/stats below are not implemented yet.
 
 Logs come from ClickHouse, with every query scoped to the org from the verified membership.
 
@@ -404,6 +421,8 @@ This feeds the dashboard's charts without sending raw rows to the browser.
 
 ## 9. Audit trail
 
+> Design-stage, not implemented in M1.
+
 ### `GET /orgs/{org_id}/audit`
 
 Query: `from`, `to`, `actor` (user ID), `action`, `limit`, `cursor`. Newest first, read-only.
@@ -433,44 +452,53 @@ One stream per dashboard tab carries everything the dashboard shows live, so a b
 
 ### Getting access
 
-1. `POST /orgs/{org_id}/stream/ticket` (normal authentication) returns:
+1. `POST /orgs/{org_id}/stream/ticket` (normal authentication; membership checked first → `404` for outsiders) returns:
 
 ```json
 { "ticket": "c2f9…", "expires_in": 30 }
 ```
 
-2. `GET /orgs/{org_id}/stream?ticket=c2f9…` opens the stream.
+and `RateLimit-*` headers. Tickets are rate limited to 30/min per user and bound to the user, org, refresh-token family (`sid` claim in the access token), and token version. Access tokens issued by login/refresh must carry the `sid` claim; a token without a valid session binding is rejected with `401 UNAUTHORIZED`.
 
-The ticket is single-use, tied to the user and org, and valid for about 30 seconds. The stream closes when the user's session is revoked or their membership ends. See [`proxyma-security.md`](proxyma-security.md#sse-and-authentication).
+2. `GET /orgs/{org_id}/stream?ticket=c2f9…` opens the stream. This route is public at the security layer (EventSource cannot send an `Authorization` header); the ticket authenticates it.
 
-Optional filters, applied server-side: `action` (repeatable), `ip`, `status`.
+The ticket is opaque, in-memory, single-use, and valid for about 30 seconds (`proxyma.stream.ticket-ttl`). A ticket presented for the wrong org is rejected without being consumed. Missing/blank/expired/reused/invalid-session tickets return `401 UNAUTHORIZED`. See [`proxyma-security.md`](proxyma-security.md#sse-and-authentication).
 
-### Event types
+Optional filters, applied server-side and parsed before consuming the ticket: `action` (repeatable; `allowed`, `rate_limited`, `blocked`, `malicious`), `ip` (IPv4/IPv6 literal, IPv4-mapped canonicalized), `status` (three-digit code `100`–`599` or class `1xx`–`5xx`). Invalid filters return `400 INVALID_PARAMETER` and leave the ticket unused.
+
+### Event types (M1)
 
 | Event | Data |
 |---|---|
-| `log` | One log entry, same shape as in `GET /logs`. The SSE `id` is the log entry's `id`. |
-| `config_status` | `{ "version": 8, "status": "applied" }`, or `"rejected"` with `errors` |
-| `proxy_status` | `{ "state": "OFFLINE" }` or `{ "state": "ONLINE", "running_config_version": 8 }` |
-| `ban` | `{ "ban_id": "7c1e…", "ip": "…", "change": "created" | "removed" }` |
-| `heartbeat` | Keeps the connection open through proxies and load balancers (comment line every 15 seconds) |
+| `log` | One normalized log entry (same fields as `GET /logs`, plus no `org_id`). The SSE `id` is the log entry's `id`. Filters apply only to logs. |
+| `config_status` | `{ "version": 8, "status": "applied" }`, or `{ "version": 8, "status": "rejected", "errors": [...] }`. Emitted only when an ack/rejection changes stored state; no SSE `id`. |
+| `proxy_status` | `{ "state": "OFFLINE" }` or `{ "state": "ONLINE", "running_config_version": 8 }`. Emitted only on actual heartbeat/stale-offline transitions; no SSE `id`. |
+| `ban` | **Design-stage, not implemented in M1.** |
+| heartbeat | Comment line `:heartbeat` every ~15 seconds (`proxyma.stream.heartbeat-interval`), keeping the connection open through proxies; not dispatched as an SSE event. |
 
 ```text
 id: 01JA…
 event: log
-data: {"timestamp":"2026-10-18T14:35:12.482Z","client_ip":"198.51.100.23","method":"GET","path":"/api/users","status":200,"action":"allowed"}
+data: {"id":"01JA…","timestamp":"2026-10-18T14:35:12.482Z","client_ip":"198.51.100.23","method":"GET","path":"/api/users","status":200,"upstream":"users-api","latency_ms":18,"action":"allowed","rule":"","config_version":7}
 
 event: config_status
 data: {"version":8,"status":"applied"}
 ```
 
+### Server-side stream lifecycle
+
+- Active streams are revalidated periodically (`proxyma.stream.revalidate-interval`, default 1s): user still `ACTIVE`, `token_version` matches the token used for the ticket, membership still exists, org state is not `DELETING`, and the refresh-token family (`sid`) still has an active, unexpired token. If any check fails the backend completes the SSE response.
+- Tickets are single-use, so a reconnect or additional tab must request a fresh ticket.
+- Log ingestion uses the durable NATS `backend_logs` consumer on the `LOGS` stream (`org.*.logs`, deliver-all, explicit ack). Every payload is revalidated (8 KiB max, strict UTF-8 JSON with duplicate keys/trailing tokens rejected, unknown fields rejected, field types/limits, safe id chars, valid action/timestamp/IP, payload `org_id` ignored). Poison/invalid messages are always acknowledged and dropped so they cannot block the consumer.
+- Each SSE subscriber has a bounded queue (256 events) and worker; subscribers that overflow are disconnected rather than buffering without limit.
+
 ### Reconnecting
 
-The live view is not replayable. After a reconnect, the dashboard sends the last `id` it saw (`Last-Event-ID`) and backfills the gap with `GET /logs?from=<last timestamp>`, then continues from the stream. It must de-duplicate by `id`, because the two sources can overlap. `config_status`, `proxy_status` and `ban` events are not replayed either, so the dashboard re-reads `GET /config`, `GET /orgs/{org_id}` and `GET /bans` after reconnecting.
+The live view is not replayable and M1 has no history/backfill endpoint yet. `config_status` and `proxy_status` are not replayed either, so after reconnecting the dashboard should refetch `GET /config` and `GET /orgs/{org_id}`. The browser's `Last-Event-ID` is not used for replay by the backend. Once `GET /logs` exists, the dashboard can backfill from the last seen log `id`/timestamp and de-duplicate by `id`.
 
 ## 11. Rate limits on the API
 
-The backend rate limits itself, separately from anything the proxy does. Every response from a rate-limited endpoint advertises the current budget:
+The backend rate limits itself, separately from anything the proxy does. Rate-limited successful responses advertise the tightest applicable budget:
 
 | Header | Meaning |
 |---|---|
@@ -478,18 +506,20 @@ The backend rate limits itself, separately from anything the proxy does. Every r
 | `RateLimit-Remaining` | Requests still allowed in this window |
 | `RateLimit-Reset` | Seconds until the window resets |
 
-Login checks two buckets (per IP and per account) and reports the tighter one. Exceeding a limit returns `429 Too Many Requests` with the same three headers plus `Retry-After`.
+Login checks two buckets (per IP and per account) and reports the tighter one. Exceeding a limit returns `429 Too Many Requests` with the same three headers plus `Retry-After`. Budgets are in-memory, single-instance fixed windows and reset on backend restart.
 
-| Endpoints | Limit (default) |
-|---|---|
-| `/auth/login`, `/auth/register` | 10 per minute per IP, plus a per-account limit on login |
-| `/auth/refresh` | 30 per minute per IP |
-| `/invitations/accept` | 10 per minute per user |
-| `PUT .../config`, `.../restore` | 30 per minute per org |
-| `.../logs`, `.../logs/stats` | 60 per minute per user |
-| `.../stream/ticket` | 30 per minute per user |
-| `/admin/...` | 120 per minute per admin, and 10 per minute for suspend and force-logout |
-| Everything else | 300 per minute per user |
+| Endpoints | Limit (default) | M1 status |
+|---|---|---|
+| `/auth/login`, `/auth/register` | 10 per minute per IP, plus a per-account limit on login | Implemented |
+| `/auth/refresh` | 30 per minute per IP | Implemented |
+| `/invitations/accept` | 10 per minute per user | Design-stage |
+| `PUT .../config` | 30 per minute per org (`proxyma.config.write-rate-limit-per-minute`) | Implemented |
+| `POST .../stream/ticket` | 30 per minute per user (`proxyma.stream.ticket-rate-limit-per-minute`) | Implemented |
+| `.../logs`, `.../logs/stats` | 60 per minute per user | Design-stage |
+| `/admin/...` | 120 per minute per admin, and 10 per minute for suspend and force-logout | Implemented |
+| Everything else | 300 per minute per user | Design-stage |
+
+For `PUT .../config`, `200`/`202` and `429` carry budget headers; `428` is checked before the budget and `412`/`422` do not currently add budget headers. `POST .../stream/ticket` checks membership and session binding before consuming the ticket budget.
 
 ## 12. Errors
 
@@ -510,7 +540,7 @@ Errors use the standard `application/problem+json` format, with a stable machine
 }
 ```
 
-Every error path — controllers, security filters, CORS rejections — returns this same document in the same key order: `type`, `title`, `status`, `detail`, `instance`, `code`, then `errors` when present. `type` is always `about:blank` for now, so clients can rely on it existing; `instance` is the request path; `title` is the HTTP reason phrase.
+Every error path — controllers, security filters, CORS rejections — returns this same document in the same key order: `type`, `title`, `status`, `detail`, `instance`, `code`, then `errors` when present, then endpoint-specific extras when present. Today the only extra is `current_version` on config `412 PRECONDITION_FAILED` (with `ETag` header). `type` is always `about:blank` for now, so clients can rely on it existing; `instance` is the request path; `title` is the HTTP reason phrase.
 
 `errors[].path` is a JSON Pointer into the submitted document, the same format the proxy uses when it rejects a config. Responses never contain stack traces or internal details.
 
@@ -522,8 +552,8 @@ Every error path — controllers, security filters, CORS rejections — returns 
 | `404` | Unknown resource, **or an org the caller doesn't belong to** |
 | `409` | State conflict, such as `ORG_ALREADY_OWNED`, `ALREADY_MEMBER`, `ALREADY_BANNED`, `BAN_LIMIT_REACHED`, `OWNER_CANNOT_LEAVE`, `CANNOT_SUSPEND_SELF`, `REFRESH_IN_PROGRESS` |
 | `410` | `INVITATION_EXPIRED` |
-| `412` / `428` | Config `If-Match` conflict or missing |
-| `422` | Validation failed |
+| `412` / `428` | Config `If-Match` conflict (`PRECONDITION_FAILED`, includes `current_version`) or missing (`PRECONDITION_REQUIRED`) |
+| `422` | Validation failed (including config schema/semantic errors) |
 | `429` | Rate limited |
 | `500` | Unexpected error (logged on the server, generic body) |
 

@@ -1,10 +1,17 @@
 package org.proxyma.backend.proxy
 
+import org.proxyma.backend.organisation.OrgState
 import org.proxyma.backend.organisation.OrganisationRepository
+import org.proxyma.backend.stream.LiveEventBroker
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Component
+import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.time.Clock
 import java.util.UUID
@@ -17,13 +24,24 @@ import java.util.UUID
  * size-checked just like any other data arriving from a proxy.
  */
 @Component
-class ProxyStatusHandler(
+class ProxyStatusHandler @Autowired constructor(
 	private val organisations: OrganisationRepository,
 	private val objectMapper: ObjectMapper,
 	private val clock: Clock,
+	private val events: LiveEventBroker?,
 ) {
 
+	constructor(
+		organisations: OrganisationRepository,
+		objectMapper: ObjectMapper,
+		clock: Clock,
+	) : this(organisations, objectMapper, clock, null)
+
 	private val log = LoggerFactory.getLogger(javaClass)
+	private val strictReader = objectMapper.reader(
+		DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+		DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY,
+	)
 
 	fun handleAck(subject: String, data: ByteArray) {
 		val orgId = parseOrgId(subject, ACK_SUBJECT) ?: run {
@@ -45,7 +63,11 @@ class ProxyStatusHandler(
 		val now = clock.instant()
 
 		when (val status = stringField(root, "status")) {
-			"applied" -> organisations.recordApplied(orgId, version, now)
+			"applied" -> {
+				if (organisations.recordApplied(orgId, version, now)) {
+					events?.publishConfigStatus(orgId, version, "applied")
+				}
+			}
 			"rejected" -> {
 				val errors = root.get("errors")
 				if (errors == null || !errors.isArray) {
@@ -56,7 +78,9 @@ class ProxyStatusHandler(
 					log.warn("Ignoring rejected config ack with malformed errors for org {} version {}", orgId, version)
 					return
 				}
-				organisations.recordRejection(orgId, version, objectMapper.writeValueAsString(errors), now)
+				if (organisations.recordRejection(orgId, version, objectMapper.writeValueAsString(errors), now)) {
+					events?.publishConfigStatus(orgId, version, "rejected", errors)
+				}
 			}
 			else -> log.warn("Ignoring config ack with unknown status for org {} version {}", orgId, version)
 		}
@@ -81,13 +105,33 @@ class ProxyStatusHandler(
 			log.warn("Ignoring heartbeat with invalid fields for org {}", orgId)
 			return
 		}
-		organisations.recordHeartbeat(orgId, configVersion, clock.instant())
+		val now = clock.instant()
+		val before = organisations.findById(orgId)
+		if (organisations.recordHeartbeat(orgId, configVersion, now)) {
+			val after = organisations.findById(orgId)
+			if (after != null &&
+				(before == null ||
+					before.state != after.state ||
+					before.runningConfigVersion != after.runningConfigVersion)
+			) {
+				if (after.state == OrgState.ONLINE) {
+					events?.publishProxyStatus(orgId, OrgState.ONLINE.name, after.runningConfigVersion)
+				}
+			}
+		}
 	}
 
 	private fun parseObject(data: ByteArray): JsonNode? =
 		try {
-			val node = objectMapper.readTree(String(data, StandardCharsets.UTF_8))
+			val text = StandardCharsets.UTF_8.newDecoder()
+				.onMalformedInput(CodingErrorAction.REPORT)
+				.onUnmappableCharacter(CodingErrorAction.REPORT)
+				.decode(ByteBuffer.wrap(data))
+				.toString()
+			val node = strictReader.readTree(text)
 			if (node != null && node.isObject) node else null
+		} catch (_: CharacterCodingException) {
+			null
 		} catch (_: Exception) {
 			null
 		}

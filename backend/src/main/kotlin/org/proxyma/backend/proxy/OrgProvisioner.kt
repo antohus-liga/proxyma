@@ -98,10 +98,26 @@ class OrgProvisioner(
 					return@synchronized
 				}
 				controlPlane.ensureConfigConsumer(state.orgId)
-				publishPendingConfig(state.orgId)
+				publishPendingConfigLocked(state.orgId)
 			}
 		}
 	}
+
+	/**
+	 * Publish the latest pending config for one org after a save commits.
+	 * Called from the post-commit listener; the scheduler still retries any
+	 * failure on its next pass.
+	 */
+	fun publishPendingConfig(orgId: UUID): Boolean =
+		synchronized(lockFor(orgId)) {
+			val org = organisations.findById(orgId) ?: return false
+			if (org.state == OrgState.DELETING) {
+				return false
+			}
+			controlPlane.ensureTopology()
+			controlPlane.ensureConfigConsumer(orgId)
+			publishPendingConfigLocked(orgId)
+		}
 
 	/**
 	 * Remove managed proxy containers whose org no longer exists or is being
@@ -130,10 +146,10 @@ class OrgProvisioner(
 	private fun ensureControlPlane(orgId: UUID) {
 		controlPlane.ensureTopology()
 		controlPlane.ensureConfigConsumer(orgId)
-		publishPendingConfig(orgId)
+		publishPendingConfigLocked(orgId)
 	}
 
-	private fun publishPendingConfig(orgId: UUID): Boolean {
+	private fun publishPendingConfigLocked(orgId: UUID): Boolean {
 		val state: OrgConfigStateRecord = organisations.findConfigState(orgId) ?: return false
 		if (state.publishedVersion != null && state.publishedVersion >= state.latestVersion) {
 			return false

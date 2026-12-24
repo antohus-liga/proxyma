@@ -22,4 +22,20 @@ interface RefreshTokenRepository : JpaRepository<RefreshToken, UUID> {
 	@Modifying
 	@Query("update RefreshToken t set t.revokedAt = :revokedAt where t.userId = :userId and t.revokedAt is null")
 	fun revokeAllForUser(@Param("userId") userId: UUID, @Param("revokedAt") revokedAt: Instant): Int
+
+	@Query(
+		"""
+		select count(t) from RefreshToken t
+		where t.familyId = :familyId
+		  and t.userId = :userId
+		  and t.revokedAt is null
+		  and t.expiresAt > :now
+		  and t.familyExpiresAt > :now
+		""",
+	)
+	fun countActiveFamily(
+		@Param("familyId") familyId: UUID,
+		@Param("userId") userId: UUID,
+		@Param("now") now: Instant,
+	): Long
 }

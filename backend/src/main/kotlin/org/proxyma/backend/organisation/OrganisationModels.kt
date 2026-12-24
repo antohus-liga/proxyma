@@ -55,3 +55,8 @@ data class OrgCreatedEvent(
 	val orgId: UUID,
 	val ownerUserId: UUID,
 )
+
+data class OrgConfigSavedEvent(
+	val orgId: UUID,
+	val version: Int,
+)

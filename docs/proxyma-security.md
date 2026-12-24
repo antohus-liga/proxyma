@@ -1,6 +1,6 @@
 # Security
 
-> Status: design stage. This describes the intended security design. Parts of it, including authentication and refresh-token handling, are already implemented; [`api.md`](api.md) records the exact HTTP behaviour. Items are marked **default** where the choice is a sensible starting point rather than a settled decision.
+> Status: design stage. This describes the intended security design. Parts of it, including authentication, refresh-token handling, admin access, config validation/upstream policy, hardened proxy container specs, config conflict/precondition handling and SSE ticket/session revalidation, are implemented in the M1 slice; [`api.md`](api.md) and [`../frontend/docs/API_CONTRACT.md`](../frontend/docs/API_CONTRACT.md) record the exact behaviour. Items are marked **default** where the choice is a sensible starting point rather than a settled decision. Per-org NATS credentials, bans, invitations, audit and ClickHouse history remain design-stage.
 
 ## 1. Scope and goals
 
@@ -78,7 +78,7 @@ Everything a proxy sends to the backend (logs, acks, ban events, heartbeats) is 
 | Tokens | JWT. A short-lived **access token** (about 15 minutes) and a longer-lived **refresh token**, stored hashed server-side so it can be revoked. Refresh tokens rotate on every use and are bound to an absolute session deadline. |
 | Where tokens live in the browser | **Default:** access token in memory only, refresh token in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie. This keeps tokens out of reach of injected scripts. |
 | Logout | Revokes the refresh token on the server. |
-| JWT signing | Strong secret or key loaded from the environment, never committed. Tokens carry only user ID and expiry. Roles are **not** put in the token, they're looked up on each request. |
+| JWT signing | Strong secret or key loaded from the environment, never committed. Tokens carry the user ID, expiry, `tv` (token version) and `sid` (refresh-token family ID). Roles/status are **not** put in the token, they're looked up on each request; normal requests validate `tv` against `users.token_version`, while SSE additionally validates that the `sid` family is still active. |
 | Login protection | Rate limiting on login, signup and invite endpoints, per IP and per account. Generic error messages so the response doesn't reveal whether an email exists. |
 
 ### Refresh tokens
@@ -94,9 +94,12 @@ Refresh tokens are opaque, single-use and stored only as a hash. Every successfu
 The browser's `EventSource` can't send an `Authorization` header, and putting the main access token in a URL would leak it into logs. So:
 
 1. The dashboard calls `POST /orgs/{id}/stream/ticket` with its normal authentication.
-2. The backend checks the user's membership and returns a **single-use ticket** valid for about 30 seconds.
-3. The dashboard opens `GET /orgs/{id}/stream?ticket=...`.
-4. The backend consumes the ticket, binds the stream to that user and org, and ends the stream when the user's session is revoked or their membership is removed.
+2. The backend checks the user's membership first (`404` for outsiders), then checks the token has a valid `sid` session binding and enforces the per-user ticket rate limit. It returns a random **single-use ticket** valid for about 30 seconds, bound to the user, org, refresh-token family (`sid`) and current token version.
+3. The dashboard opens `GET /orgs/{id}/stream?ticket=...`. That GET route is public at the security layer because EventSource cannot send an `Authorization` header; the ticket authenticates it.
+4. The backend validates the optional filters before consuming the ticket, consumes it atomically once for the matching org, and opens the stream only if the user, membership and org are still valid.
+5. Active streams are revalidated periodically (default every 1s): user `ACTIVE`, `token_version` unchanged, membership still present, org not `DELETING`, and the refresh-token family active and unexpired. Revocation, logout-invalidation, suspension, force-logout, token version bump, refresh family expiry, membership removal or org deletion all cause the stream to close.
+6. Each subscriber has a bounded queue (256 events); overflow disconnects the slow client instead of buffering without limit, and the disconnect callback runs off the log-ingestion/publisher thread.
+7. Access tokens carry `sid`, but it is validated only at the SSE boundary today; normal API requests remain valid per `tv`/account checks and do not require the `sid` claim. Login and refresh always create/rotate the refresh-token family first and then issue the JWT with that family ID.
 
 ## 4. Authorization
 
@@ -225,6 +228,7 @@ Because proxies can reach the host and the LAN **by design**, the guard rails ar
 - Proxy containers sit on their own Docker network that **can't reach** the backend, PostgreSQL or ClickHouse by name. The deny list above covers the remaining path, which is through the host.
 - In `docker-compose.yml`, infrastructure ports should be bound to `127.0.0.1` or not published at all. Services bound only to loopback on the host generally can't be reached from containers anyway, which is a useful second layer.
 - `PROXYMA_ALLOW_PRIVATE_UPSTREAMS` defaults to `true` for local installs. Anyone running Proxyma on a shared server should set it to `false`.
+- **M1 implementation:** the backend builds the deny list in `ProxyContainerSpecFactory` from fixed local infrastructure entries, the configured NATS URL, the container-facing NATS URL, the Docker URL and comma-separated extras from `PROXYMA_PROXY_UPSTREAM_DENY`. The backend validates URLs with a parity copy of the proxy's policy (`UpstreamPolicy`/`IpAddresses`: literal-only parsing, no DNS lookups, IPv4-mapped canonicalisation, credentials rejected, always-denied ranges, optional private upstream denial, own-listener rule and deny list). The proxy still rechecks at connection time, including resolved addresses, to resist DNS rebinding. Container image, command, environment, volumes, mounts and capabilities never come from user input; the backend only passes fixed config-derived values and the org UUID / allocated port.
 
 ## 8. NATS security
 
@@ -259,19 +263,22 @@ Alternatives considered:
 
 If one proxy's credentials leak, the attacker can send messages **as that org's proxy**. The backend therefore:
 
-- Validates every message's shape and size and drops anything malformed.
-- Checks that a ban event contains a valid IP, respects `trusted_ips`, and stays under the per-org cap.
+- Validates every message's shape and size and drops anything malformed. JSON status/log readers reject duplicate keys, trailing tokens and invalid UTF-8.
+- For **logs**, enforces the 8 KiB entry limit, strict UTF-8 JSON, only known fields, required field types and limits (safe ID characters, timestamp, literal IP, action enum, bounded path/method/upstream/rule/latency/config version), ignores payload `org_id` and derives the org strictly from the NATS subject. The backend uses a durable consumer `backend_logs` on `LOGS` (`org.*.logs`, deliver-all, explicit ack) and always acks messages, including poison/invalid ones, so malformed entries cannot stall ingestion. The normalized live event omits `org_id`.
+- For **config acks and heartbeats**, validates subject org UUID, payload size/shape/fields and drops malformed/unknown-status messages. Heartbeats mark an org `ONLINE` and can advance `running_config_version` only to a published config version; stale heartbeats mark `ONLINE`/`STARTING` orgs `OFFLINE` and publish a live status event only on actual transitions. Acks drive applied/rejected state and live `config_status` events only when an ack changes the stored state.
+- Checks that a ban event contains a valid IP, respects `trusted_ips`, and stays under the per-org cap (design-stage).
 - Never trusts an `org_id` inside a message. The org always comes from the **subject** the message arrived on.
 - Parameterises every ClickHouse insert.
 
-Worst case for a leaked credential is that an attacker can inject fake logs and ban events for **that one org**, and read that org's config.
+Worst case for a leaked credential is that an attacker can inject fake logs (and eventually ban events) for **that one org**, and read that org's config. For M1 the shortcut is shared NATS credentials until per-org credentials land in M3; the subject-derived org check keeps one org's payload from being written into another org's stream/state, but shared credentials are not a complete isolation boundary yet.
 
 ## 9. Logs contain attacker-controlled data
 
 Request paths, user agents and similar fields come straight from hostile clients, so the logs will contain whatever an attacker chooses to send.
 
 - The dashboard renders log fields as **plain text only**. It never uses `v-html` or injects log content into HTML. Vue escapes by default, and the rule is to keep it that way.
-- Log fields have maximum lengths enforced by the proxy and again by the backend.
+- Log fields have maximum lengths enforced by the proxy and again by the backend. The backend also rejects unsafe log IDs (only `[A-Za-z0-9_-]{1,64}`), invalid actions/timestamps/IPs, unknown fields, duplicate JSON keys, trailing tokens, malformed UTF-8 and entries over 8 KiB before fan-out.
+- Log IDs are the SSE event IDs and are restricted to safe characters; log paths/fields are JSON-serialized and never interpreted as HTML by the backend.
 - The proxy **does not log request bodies or header values**.
 - **Default:** the proxy logs the **path without the query string**, since query strings often carry tokens and keys. The `rule` field says which rule matched, so the payload doesn't need to be logged.
 - IP addresses are personal data under some laws. The 30-day TTL limits how long they're kept, and the doc on operating Proxyma should mention it.

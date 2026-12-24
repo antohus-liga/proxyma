@@ -3,8 +3,11 @@ package org.proxyma.backend
 import io.nats.client.Connection
 import io.nats.client.Nats
 import io.nats.client.PullSubscribeOptions
+import io.nats.client.api.AckPolicy
+import io.nats.client.api.DeliverPolicy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -28,6 +31,10 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Testcontainers(disabledWithoutDocker = true)
 class NatsProxyControlPlaneIntegrationTest : IntegrationTestBase() {
@@ -185,6 +192,71 @@ class NatsProxyControlPlaneIntegrationTest : IntegrationTestBase() {
 				assertEquals(0L, consumer.numAckPending)
 			} finally {
 				subscription.unsubscribe()
+			}
+		}
+	}
+
+	@Test
+	fun `durable log consumer delivers pre-existing logs and always acks poison entries`() {
+		val orgId = UUID.randomUUID()
+		val subject = "org.$orgId.logs"
+		val cp = controlPlane()
+		cp.ensureTopology()
+		withAdmin { admin ->
+			runCatching {
+				admin.jetStreamManagement().deleteConsumer(
+					NatsProxyControlPlane.LOG_STREAM,
+					NatsProxyControlPlane.BACKEND_LOG_CONSUMER,
+				)
+			}
+			admin.jetStreamManagement().purgeStream(NatsProxyControlPlane.LOG_STREAM)
+			admin.jetStream().publish(subject, """{"id":"first"}""".toByteArray())
+		}
+
+		val poisonSeen = CountDownLatch(1)
+		val secondReceived = LinkedBlockingQueue<String>()
+		val callbackInvoked = AtomicBoolean(false)
+		cp.ensureSubscriptions(
+			onAck = { _, _ -> },
+			onHeartbeat = { _, _ -> },
+			onLog = { callbackSubject, data ->
+				if (!callbackInvoked.getAndSet(true)) {
+					poisonSeen.countDown()
+					throw RuntimeException("poison log for $callbackSubject")
+				}
+				secondReceived.offer("$callbackSubject:${data.decodeToString()}")
+			},
+		)
+
+		assertTrue(poisonSeen.await(5, TimeUnit.SECONDS), "pre-existing log was not delivered")
+		withAdmin { admin ->
+			val consumer = admin.jetStreamManagement().getConsumerInfo(
+				NatsProxyControlPlane.LOG_STREAM,
+				NatsProxyControlPlane.BACKEND_LOG_CONSUMER,
+			)
+			val cc = consumer.consumerConfiguration
+			assertEquals(NatsProxyControlPlane.BACKEND_LOG_CONSUMER, cc.durable)
+			assertEquals(NatsProxyControlPlane.BACKEND_LOG_CONSUMER, cc.name)
+			assertEquals("org.*.logs", cc.filterSubject)
+			assertEquals(DeliverPolicy.All, cc.deliverPolicy)
+			assertEquals(AckPolicy.Explicit, cc.ackPolicy)
+			assertEquals(Duration.ofSeconds(30), cc.ackWait)
+
+			// The poison message was acknowledged; a following entry is delivered.
+			admin.jetStream().publish(subject, """{"id":"second"}""".toByteArray())
+		}
+
+		val second = secondReceived.poll(5, TimeUnit.SECONDS)
+		assertNotNull(second)
+		assertTrue(second!!.startsWith("$subject:"))
+		assertTrue(second.contains("\"second\""))
+
+		withAdmin { admin ->
+			awaitUntil("log consumer ack pending to drain") {
+				admin.jetStreamManagement().getConsumerInfo(
+					NatsProxyControlPlane.LOG_STREAM,
+					NatsProxyControlPlane.BACKEND_LOG_CONSUMER,
+				).numAckPending == 0L
 			}
 		}
 	}

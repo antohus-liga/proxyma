@@ -229,6 +229,21 @@ The proxy returns every validation problem it found, each with a JSON Pointer. E
 
 A rejected config never replaces the last good config.
 
+### 4.8 Backend ack consumer (implementation detail)
+
+The backend consumes `org.*.config.ack` through a durable push consumer named `backend_acks` on the `ACKS` stream:
+
+| Consumer field | Value |
+|---|---|
+| Stream | `ACKS` |
+| Durable/name | `backend_acks` |
+| Filter subject | `org.*.config.ack` |
+| Deliver policy | `new` |
+| Ack policy | `explicit` |
+| Ack wait | 30 seconds |
+
+The backend validates the subject org UUID, size (8 KiB), strict UTF-8 JSON (no duplicate keys/trailing tokens), `version` (positive integer), `status` (`applied`/`rejected`) and rejection `errors` shape before updating PostgreSQL. Malformed acks are acked and dropped. A handler exception leaves the message unacked for redelivery. Applied/rejected state changes publish a live `config_status` SSE event; equal/repeated acks that do not change stored state are idempotent and publish nothing. This consumer does not change the proxy's publish contract above.
+
 ## 5. Heartbeat
 
 The proxy publishes a heartbeat on `org.<id>.heartbeat` every `PROXYMA_HEARTBEAT_INTERVAL` (default 5 seconds):
@@ -299,6 +314,21 @@ status carries the detail.
 - On reconnect and shutdown, the publisher flushes what it can.
 
 The backend validates every field again and must not trust the payload's `org_id`.
+
+### 6.3 Backend log consumer (implementation detail)
+
+The backend consumes `org.*.logs` through a durable push consumer named `backend_logs` on the `LOGS` stream:
+
+| Consumer field | Value |
+|---|---|
+| Stream | `LOGS` |
+| Durable/name | `backend_logs` |
+| Filter subject | `org.*.logs` |
+| Deliver policy | `all` (so entries retained during a backend restart are delivered) |
+| Ack policy | `explicit` |
+| Ack wait | 30 seconds |
+
+The org is always derived from the subject's lowercase UUID; payload `org_id` is ignored. Each entry is validated again by the backend: raw size ≤ 8 KiB, strict UTF-8, strict JSON with no duplicate keys or trailing tokens, only known fields, required field types/limits (id `[A-Za-z0-9_-]{1,64}`, timestamp parseable, literal client IP, non-empty method ≤16 code points, path ≤2048, status 100–599, upstream ≤64, latency ≥0, action enum, rule ≤128, config version ≥0). The normalized live event delivered over SSE omits `org_id` and uses the log `id` as the SSE event id. The backend **always** JetStream-acks the message after handling, even when the payload is malformed/poison or the handler throws, so bad entries are dropped rather than blocking the consumer. M1 has no ClickHouse history consumer yet; the proxy's publish behaviour is unchanged.
 
 ## 7. Bans
 

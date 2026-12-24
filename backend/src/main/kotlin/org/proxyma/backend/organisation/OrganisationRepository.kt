@@ -213,6 +213,40 @@ class OrganisationRepository(
 			)
 		}.singleOrNull()
 
+	fun lockConfigState(orgId: UUID): OrgConfigStateRecord? =
+		jdbc.query(
+			"""
+			SELECT org_id, latest_version, published_version, applied_version, updated_at
+			FROM org_config_state
+			WHERE org_id = :orgId
+			FOR UPDATE
+			""".trimIndent(),
+			mapOf("orgId" to orgId),
+		) { rs, _ ->
+			OrgConfigStateRecord(
+				orgId = rs.getObject("org_id", UUID::class.java),
+				latestVersion = rs.getInt("latest_version"),
+				publishedVersion = rs.getIntOrNull("published_version"),
+				appliedVersion = rs.getIntOrNull("applied_version"),
+				updatedAt = rs.instant("updated_at"),
+			)
+		}.singleOrNull()
+
+	fun advanceLatestVersion(orgId: UUID, expectedLatest: Int, newVersion: Int, now: Instant): Boolean =
+		jdbc.update(
+			"""
+			UPDATE org_config_state
+			SET latest_version = :newVersion, updated_at = :now
+			WHERE org_id = :orgId AND latest_version = :expectedLatest
+			""".trimIndent(),
+			mapOf(
+				"orgId" to orgId,
+				"expectedLatest" to expectedLatest,
+				"newVersion" to newVersion,
+				"now" to java.sql.Timestamp.from(now),
+			),
+		) == 1
+
 	fun findConfigState(orgId: UUID): OrgConfigStateRecord? =
 		jdbc.query(
 			"""
@@ -417,18 +451,23 @@ class OrganisationRepository(
 		) > 0
 
 	fun markStaleOffline(cutoff: Instant, now: Instant): Int =
-		jdbc.update(
+		markStaleOfflineIds(cutoff, now).size
+
+	fun markStaleOfflineIds(cutoff: Instant, now: Instant): List<UUID> =
+		jdbc.queryForList(
 			"""
 			UPDATE organisations
 			SET state = 'OFFLINE', updated_at = :now
 			WHERE state IN ('ONLINE', 'STARTING')
 			  AND COALESCE(last_heartbeat_at, created_at) < :cutoff
+			RETURNING id
 			""".trimIndent(),
 			mapOf(
 				"cutoff" to java.sql.Timestamp.from(cutoff),
 				"now" to java.sql.Timestamp.from(now),
 			),
-		)
+			UUID::class.java,
+		).filterNotNull()
 
 	private fun ResultSet.orgRecord(): OrganisationRecord =
 		OrganisationRecord(

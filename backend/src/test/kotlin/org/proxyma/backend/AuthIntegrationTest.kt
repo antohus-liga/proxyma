@@ -2,6 +2,7 @@ package org.proxyma.backend
 
 import jakarta.servlet.http.Cookie
 import org.hamcrest.Matchers.containsString
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.proxyma.backend.auth.RefreshTokenRepository
@@ -10,6 +11,7 @@ import org.proxyma.backend.user.UserStatus
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
+import org.springframework.security.oauth2.jwt.JwtDecoder
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.MvcResult
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
@@ -30,6 +32,9 @@ class AuthIntegrationTest : IntegrationTestBase() {
 
 	@Autowired
 	private lateinit var refreshTokens: RefreshTokenRepository
+
+	@Autowired
+	private lateinit var jwtDecoder: JwtDecoder
 
 	@BeforeEach
 	fun cleanDatabase() {
@@ -134,6 +139,29 @@ class AuthIntegrationTest : IntegrationTestBase() {
 			.andExpect(jsonPath("$.title").value("Unauthorized"))
 			.andExpect(jsonPath("$.detail").isNotEmpty)
 			.andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"))
+	}
+
+	@Test
+	fun `access tokens carry the refresh token family id as sid across login and refresh`() {
+		val email = uniqueEmail()
+		register(email)
+		val login = login(email)
+		val userId = users.findByEmail(email)!!.id
+		val initial = refreshTokens.findAll().single { it.userId == userId }
+		assertEquals(initial.familyId.toString(), jwtDecoder.decode(accessToken(login)).claims["sid"])
+
+		val refreshed = mockMvc.perform(
+			post("/api/v1/auth/refresh").cookie(Cookie(COOKIE_NAME, refreshCookie(login))),
+		)
+			.andExpect(status().isOk)
+			.andReturn()
+
+		val families = refreshTokens.findAll().filter { it.userId == userId }.map { it.familyId }.distinct()
+		assertEquals(listOf(initial.familyId), families)
+		assertEquals(
+			initial.familyId.toString(),
+			jwtDecoder.decode(accessToken(refreshed)).claims["sid"],
+		)
 	}
 
 	@Test

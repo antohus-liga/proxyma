@@ -17,4 +17,12 @@ interface ProxyControlPlane {
 		onAck: (subject: String, data: ByteArray) -> Unit,
 		onHeartbeat: (subject: String, data: ByteArray) -> Unit,
 	)
+
+	fun ensureSubscriptions(
+		onAck: (subject: String, data: ByteArray) -> Unit,
+		onHeartbeat: (subject: String, data: ByteArray) -> Unit,
+		onLog: (subject: String, data: ByteArray) -> Unit,
+	) {
+		ensureSubscriptions(onAck, onHeartbeat)
+	}
 }

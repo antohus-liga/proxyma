@@ -14,4 +14,5 @@ class ApiException(
 	override val message: String,
 	val errors: List<ApiError> = emptyList(),
 	val headers: HttpHeaders = HttpHeaders(),
+	val extras: Map<String, Any?> = emptyMap(),
 ) : RuntimeException(message)

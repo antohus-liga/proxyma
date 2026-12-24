@@ -40,6 +40,15 @@ class NatsProxyControlPlane(
 	private var heartbeatDispatcher: Dispatcher? = null
 	private var ackDispatcher: Dispatcher? = null
 	private var ackSubscription: JetStreamSubscription? = null
+	private var logDispatcher: Dispatcher? = null
+	private var logSubscription: JetStreamSubscription? = null
+
+	@Volatile
+	private var ackCallback: ((String, ByteArray) -> Unit)? = null
+	@Volatile
+	private var heartbeatCallback: ((String, ByteArray) -> Unit)? = null
+	@Volatile
+	private var logCallback: ((String, ByteArray) -> Unit)? = null
 
 	@Synchronized
 	private fun connected(): Connection {
@@ -170,6 +179,18 @@ class NatsProxyControlPlane(
 		onAck: (subject: String, data: ByteArray) -> Unit,
 		onHeartbeat: (subject: String, data: ByteArray) -> Unit,
 	) {
+		ensureSubscriptions(onAck, onHeartbeat) { _, _ -> }
+	}
+
+	@Synchronized
+	override fun ensureSubscriptions(
+		onAck: (subject: String, data: ByteArray) -> Unit,
+		onHeartbeat: (subject: String, data: ByteArray) -> Unit,
+		onLog: (subject: String, data: ByteArray) -> Unit,
+	) {
+		ackCallback = onAck
+		heartbeatCallback = onHeartbeat
+		logCallback = onLog
 		val conn = connected()
 		if (subscriptionConnection === conn) {
 			return
@@ -179,15 +200,20 @@ class NatsProxyControlPlane(
 		// and restores its subscriptions automatically.
 		if (subscriptionConnection != null) {
 			runCatching { ackSubscription?.unsubscribe() }
+			runCatching { logSubscription?.unsubscribe() }
 			subscriptionConnection?.let { old ->
 				heartbeatDispatcher?.let { dispatcher -> runCatching { old.closeDispatcher(dispatcher) } }
 				ackDispatcher?.let { dispatcher -> runCatching { old.closeDispatcher(dispatcher) } }
+				logDispatcher?.let { dispatcher -> runCatching { old.closeDispatcher(dispatcher) } }
 			}
 		}
 
 		val nextHeartbeatDispatcher = conn.createDispatcher { message ->
-			runCatching { onHeartbeat(message.subject, message.data ?: ByteArray(0)) }
-				.onFailure { error -> log.warn("Rejected heartbeat handling failure: {}", error.message) }
+			val callback = heartbeatCallback
+			if (callback != null) {
+				runCatching { callback(message.subject, message.data ?: ByteArray(0)) }
+					.onFailure { error -> log.warn("Rejected heartbeat handling failure: {}", error.message) }
+			}
 		}
 		nextHeartbeatDispatcher.subscribe("org.*.heartbeat")
 
@@ -209,7 +235,7 @@ class NatsProxyControlPlane(
 			nextAckDispatcher,
 			{ message ->
 				try {
-					onAck(message.subject, message.data ?: ByteArray(0))
+					ackCallback?.invoke(message.subject, message.data ?: ByteArray(0))
 					message.ack()
 				} catch (error: Exception) {
 					// No ack: the durable consumer redelivers after ack-wait.
@@ -220,20 +246,56 @@ class NatsProxyControlPlane(
 			ackOptions,
 		)
 
+		val nextLogDispatcher = conn.createDispatcher { }
+		val logConsumer = ConsumerConfiguration.builder()
+			.durable(BACKEND_LOG_CONSUMER)
+			.filterSubject("org.*.logs")
+			.deliverPolicy(DeliverPolicy.All)
+			.ackPolicy(AckPolicy.Explicit)
+			.ackWait(Duration.ofSeconds(30))
+			.build()
+		val logOptions = PushSubscribeOptions.builder()
+			.stream(LOG_STREAM)
+			.durable(BACKEND_LOG_CONSUMER)
+			.configuration(logConsumer)
+			.build()
+		val nextLogSubscription = conn.jetStream().subscribe(
+			"org.*.logs",
+			nextLogDispatcher,
+			{ message ->
+				try {
+					logCallback?.invoke(message.subject, message.data ?: ByteArray(0))
+				} catch (error: Exception) {
+					log.warn("Failed to process log entry for subject {}: {}", message.subject, error.message)
+				} finally {
+					// Malformed and poison payloads are dropped deliberately; keeping
+					// them pending would block the consumer forever.
+					runCatching { message.ack() }
+						.onFailure { error -> log.warn("Failed to ack log entry: {}", error.message) }
+				}
+			},
+			false,
+			logOptions,
+		)
+
 		heartbeatDispatcher = nextHeartbeatDispatcher
 		ackDispatcher = nextAckDispatcher
 		ackSubscription = nextAckSubscription
+		logDispatcher = nextLogDispatcher
+		logSubscription = nextLogSubscription
 		subscriptionConnection = conn
 		conn.flush(properties.nats.connectionTimeout)
-		log.info("Subscribed to config acks and heartbeats")
+		log.info("Subscribed to config acks, logs and heartbeats")
 	}
 
 	@PreDestroy
 	fun close() {
 		runCatching { ackSubscription?.unsubscribe() }
+		runCatching { logSubscription?.unsubscribe() }
 		connection?.let { conn ->
 			heartbeatDispatcher?.let { dispatcher -> runCatching { conn.closeDispatcher(dispatcher) } }
 			ackDispatcher?.let { dispatcher -> runCatching { conn.closeDispatcher(dispatcher) } }
+			logDispatcher?.let { dispatcher -> runCatching { conn.closeDispatcher(dispatcher) } }
 			runCatching { conn.close() }
 		}
 	}
@@ -245,6 +307,7 @@ class NatsProxyControlPlane(
 		const val EVENT_STREAM = "EVENTS"
 		const val BANS_BUCKET = "BANS"
 		const val BACKEND_ACK_CONSUMER = "backend_acks"
+		const val BACKEND_LOG_CONSUMER = "backend_logs"
 		const val MAX_CONFIG_BYTES = 1_048_576
 		private const val MAX_BAN_RECORD_BYTES = 1_024L
 

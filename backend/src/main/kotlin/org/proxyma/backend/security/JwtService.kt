@@ -20,7 +20,7 @@ class JwtService(
 
 	data class IssuedToken(val value: String, val expiresInSeconds: Long)
 
-	fun issueAccessToken(user: User): IssuedToken {
+	fun issueAccessToken(user: User, sessionId: UUID? = null): IssuedToken {
 		val now = clock.instant()
 		val ttl = if (user.platformAdmin) {
 			properties.auth.adminAccessTokenTtl
@@ -36,6 +36,12 @@ class JwtService(
 			// Bumped whenever credentials or session state change, so access
 			// tokens can be retired before their natural expiry.
 			.claim("tv", user.tokenVersion)
+			.apply {
+				if (sessionId != null) {
+					// Refresh-token family ID; only the SSE stream validates it.
+					claim("sid", sessionId.toString())
+				}
+			}
 			.build()
 		val header = JwsHeader.with(MacAlgorithm.HS256).build()
 		val token = encoder.encode(JwtEncoderParameters.from(header, claims)).tokenValue
