@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "schema_version": 1,
+  "config": {
+    "client_ip": {
+      "source": "connection"
+    },
+    "trusted_ips": [],
+    "routes": [
+      {
+        "id": "orders-test-api",
+        "name": "Orders test API",
+        "match": {
+          "path_prefix": "/service-a",
+          "methods": ["GET"]
+        },
+        "upstream": {
+          "url": "http://127.0.0.1:3101",
+          "timeout_ms": 10000
+        },
+        "strip_prefix": true
+      },
+      {
+        "id": "users-test-api",
+        "name": "Users test API",
+        "match": {
+          "path_prefix": "/service-b",
+          "methods": ["GET"]
+        },
+        "upstream": {
+          "url": "http://127.0.0.1:3102",
+          "timeout_ms": 10000
+        },
+        "strip_prefix": true
+      }
+    ],
+    "rate_limit": {
+      "enabled": true,
+      "requests": 1000,
+      "per": "minute"
+    },
+    "detection": {
+      "enabled": false
+    },
+    "auto_block": {
+      "enabled": false
+    }
+  }
+}

@@ -1,0 +1,12 @@
+[project]
+name = "proxyma-test-api"
+version = "0.1.0"
+description = "Two tiny Python services for manually testing the Proxyma proxy"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn>=0.34,<1.0",
+]
+
+[tool.uv]
+package = false
