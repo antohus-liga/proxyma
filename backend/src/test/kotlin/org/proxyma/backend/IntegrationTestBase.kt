@@ -20,6 +20,9 @@ import org.testcontainers.junit.jupiter.Testcontainers
 		"proxyma.auth.rate-limit.login-per-minute=10000",
 		"proxyma.auth.rate-limit.account-login-per-minute=10000",
 		"proxyma.auth.rate-limit.refresh-per-minute=10000",
+		// API tests must not touch Docker or NATS; lifecycle tests invoke the
+		// components directly.
+		"proxyma.proxy.background-enabled=false",
 	],
 )
 abstract class IntegrationTestBase

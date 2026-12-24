@@ -102,28 +102,27 @@ The details live in [`docs/architecture.md`](docs/architecture.md).
 - Rust and Cargo
 - Docker (the backend uses it to spawn proxy containers)
 
-**Planned steps:**
-
 1. Start the supporting services (PostgreSQL, ClickHouse, NATS)
 ```bash
 docker compose up -d
 ```
-2. Run the backend
+2. Build the proxy image the backend launches (default `proxyma-proxy:local`)
+```bash
+docker build -t proxyma-proxy:local ./proxy
+```
+3. Configure and run the backend. Copy `backend/.env.example` to `backend/.env` and set
+   `PROXYMA_JWT_SECRET`; the defaults connect to the Compose services and the host Docker daemon.
 ```bash
 cd backend
-./gradlew bootRun
+./run.sh
 ```
-3. Run the dashboard
+4. Run the dashboard
 ```bash
 cd frontend
 bun install
 bun run dev
 ```
-4. Build the proxy image
-```bash
-docker build -t proxyma-proxy ./proxy
-```
-5. Open the dashboard (by default at `http://localhost:5173`), create an organisation, and you're in. The backend will spawn your proxy container from the image you just built.
+5. Open the dashboard (by default at `http://localhost:5173`), create an organisation, and you're in. The backend will spawn your proxy container from the image you just built. New proxies are bound to `127.0.0.1` on ports `20000-20999` and join the Compose `proxyma-data` network to reach NATS. Set `PROXYMA_PROXY_UPSTREAM_DENY` in `backend/.env` to add extra forbidden upstream addresses/ports to the built-in infrastructure deny list. Host services used as upstreams must listen on `0.0.0.0` so the container can reach them through `host.docker.internal`.
 
 Platform administration is **off by default**. To use `/admin`, set `PROXYMA_ADMIN_ENABLED=true`
 in `backend/.env`, restart the backend, and grant your account platform-admin access:

@@ -9,6 +9,43 @@ data class ProxymaProperties(
 	val cors: CorsProperties = CorsProperties(),
 	val http: HttpProperties = HttpProperties(),
 	val admin: AdminProperties = AdminProperties(),
+	val nats: NatsProperties = NatsProperties(),
+	val docker: DockerProperties = DockerProperties(),
+	val proxy: ProxyProperties = ProxyProperties(),
+)
+
+data class NatsProperties(
+	val url: String = "nats://127.0.0.1:4222",
+	val connectionTimeout: Duration = Duration.ofSeconds(5),
+	val reconnectWait: Duration = Duration.ofSeconds(2),
+)
+
+data class DockerProperties(
+	val host: String = "unix:///var/run/docker.sock",
+	val image: String = "proxyma-proxy:local",
+	val network: String = "proxyma-data",
+	val connectTimeout: Duration = Duration.ofSeconds(5),
+	val responseTimeout: Duration = Duration.ofSeconds(30),
+)
+
+data class ProxyProperties(
+	/** When false, tests can exercise the API without background NATS or Docker work. */
+	val backgroundEnabled: Boolean = true,
+	val reconcileIntervalMs: Long = 5000,
+	val heartbeatTimeout: Duration = Duration.ofSeconds(30),
+	val bindAddress: String = "127.0.0.1",
+	val publicHost: String = "127.0.0.1",
+	val portStart: Int = 20_000,
+	val portEnd: Int = 20_999,
+	/** NATS URL as seen from a proxy container on the data network. */
+	val containerNatsUrl: String = "nats://nats:4222",
+	val hostGateway: String = "host.docker.internal",
+	val allowPrivateUpstreams: Boolean = true,
+	/** Extra backend-built deny entries; empty uses the local infrastructure defaults. */
+	val upstreamDeny: String = "",
+	val memoryBytes: Long = 128L * 1024 * 1024,
+	val nanoCpus: Long = 1_000_000_000L,
+	val pidsLimit: Long = 128,
 )
 
 data class HttpProperties(
