@@ -797,7 +797,7 @@ export default {
 7. Settings (sidebar footer, above Sign out)
 8. Admin (separate section, bottom of the body, platform admins only)
 
-Until organisation and proxy surfaces exist, the sidebar shows only **Settings**. Settings contains Account, General, and Security; Account is a section within Settings rather than a competing top-level item. Add an Organisations section when organisation surfaces exist.
+When signed in without an organisation, the sidebar shows a **Create organisation** link (and the wordmark points to onboarding). With at least one organisation, it shows the org switcher and **Overview / Routes / Traffic**. Settings contains Account, General, and Security; Account is a section within Settings rather than a competing top-level item.
 
 Settings sits in the sidebar footer directly above Sign out. The primary navigation and the platform-administration section stay in the body.
 
@@ -1724,7 +1724,7 @@ Use tabs or a secondary sidebar inside the Routes area:
   - Appearance: System / Light / Dark.
   - Language: only when more than one locale is registered. The control also lives in the public footer and auth card so users can override browser detection before signing in.
 - Security: password change. Current password, new password, confirm. A successful change invalidates every session and forces a new sign-in; explain this before saving.
-- Organisation: add a section when organisation surfaces exist. Name, proxy URL, timezone display preference if added, danger zone for deletion.
+- Organisation: the Account page includes an Organisation panel. Without an org it links to onboarding; with an org it shows its name/state and links to the Overview. Name editing, proxy URL details, timezone preference and deletion remain deferred with their backend endpoints.
 
 **MUST**
 
@@ -3329,3 +3329,4 @@ The UI maps `problem+json.code` to a message key. It never displays the raw code
 | 1.3 | 6 November 2026 | Replace the Account destination with Settings; move preferences into Settings → General and place Settings directly above Sign out in the sidebar footer. |
 | 1.4 | 10 November 2026 | Align Sign out with the navigation item footprint in the sidebar footer (36px height, 14px label, 16px icon, 12px gutter); correct the documented navigation gutter from 8px to 12px. |
 | 1.5 | 25 December 2026 | Implement M1 organisation dashboard surfaces (onboarding, org switcher, Overview, plain JSON config editor, live Traffic SSE) using the existing tokens and primitives; document deferred structured editors, charts, history and backfill. |
+| 1.6 | 25 December 2026 | Add a clear route back to onboarding from Settings when the user has no organisation: sidebar Create organisation link, onboarding-pointed wordmark, and an Organisation panel in Settings → Account. |

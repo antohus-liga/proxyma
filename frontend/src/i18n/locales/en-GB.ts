@@ -34,6 +34,7 @@ export default {
     traffic: 'Traffic',
     organisationSwitcher: 'Organisation',
     organisationContext: 'Organisation',
+    createOrganisation: 'Create organisation',
     admin: {
       overview: 'Overview',
       users: 'Users',
@@ -86,6 +87,16 @@ export default {
     },
   },
   account: {
+    organisation: {
+      title: 'Organisation',
+      description: 'The organisation connected to your account.',
+      emptyDescription: "You don't have an organisation yet. Create one to start your proxy.",
+      create: 'Create organisation',
+      open: 'Open organisation',
+      name: 'Name',
+      state: 'State',
+      loadError: "We couldn't load your organisations. Try again.",
+    },
     profile: {
       title: 'Profile',
       description: 'The name Proxyma shows for you across the dashboard.',

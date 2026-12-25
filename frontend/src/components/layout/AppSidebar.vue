@@ -2,13 +2,13 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { LogOut, ShieldCheck } from '@lucide/vue'
+import { Building2, LogOut, ShieldCheck } from '@lucide/vue'
 import OrgSwitcher from '@/components/org/OrgSwitcher.vue'
 import PxButton from '@/components/ui/PxButton.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useOrganisationsStore } from '@/stores/organisations'
 import AppNav from './AppNav.vue'
-import { appNavItems, adminNavItems, settingsNavItems } from './nav'
+import { appNavItems, adminNavItems, settingsNavItems, type AppNavItem } from './nav'
 
 const emit = defineEmits<{
   navigate: []
@@ -29,12 +29,26 @@ const navOrgId = computed(() => activeOrgId.value || organisations.items[0]?.id 
 const showOrgNavigation = computed(
   () => Boolean(navOrgId.value) && organisations.items.length > 0,
 )
+const noOrganisations = computed(
+  () => organisations.status === 'ready' && organisations.items.length === 0,
+)
+const createOrgNavItems: AppNavItem[] = [
+  {
+    labelKey: 'nav.createOrganisation',
+    to: '/onboarding',
+    icon: Building2,
+  },
+]
 const mainNavItems = computed(() =>
   showOrgNavigation.value ? appNavItems(navOrgId.value) : [],
 )
-const wordmarkTo = computed(() =>
-  showOrgNavigation.value ? `/orgs/${navOrgId.value}/overview` : '/settings/account',
-)
+const wordmarkTo = computed(() => {
+  if (showOrgNavigation.value) {
+    return `/orgs/${navOrgId.value}/overview`
+  }
+
+  return noOrganisations.value ? '/onboarding' : '/settings/account'
+})
 
 function loadOrganisationsForNav() {
   if (auth.isAuthenticated && organisations.status === 'idle') {
@@ -84,6 +98,13 @@ async function onSignOut() {
       <AppNav
         v-if="mainNavItems.length > 0"
         :items="mainNavItems"
+        :label="t('nav.mainSection')"
+        @navigate="emit('navigate')"
+      />
+
+      <AppNav
+        v-else-if="noOrganisations"
+        :items="createOrgNavItems"
         :label="t('nav.mainSection')"
         @navigate="emit('navigate')"
       />

@@ -5,6 +5,7 @@ import { createI18n } from 'vue-i18n'
 import enGB from '@/i18n/locales/en-GB'
 import { accountApi, type ChangePasswordInput, type UpdateProfileInput } from '@/lib/account-api'
 import { ApiError, type ApiProblem, type User } from '@/lib/api'
+import { orgApi } from '@/lib/org-api'
 import { useAuthStore } from '@/stores/auth'
 import SettingsAccountView from '../settings/SettingsAccountView.vue'
 import { createTestRouter } from './test-router'
@@ -16,7 +17,20 @@ vi.mock('@/lib/account-api', () => ({
   },
 }))
 
+vi.mock('@/lib/org-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/org-api')>()
+
+  return {
+    ...actual,
+    orgApi: {
+      ...actual.orgApi,
+      list: vi.fn<typeof actual.orgApi.list>(),
+    },
+  }
+})
+
 const mockedAccountApi = vi.mocked(accountApi)
+const mockedOrgApi = vi.mocked(orgApi)
 
 const user: User = {
   id: 'user-1',
@@ -68,6 +82,7 @@ async function mountProfile(initialUser: User = user) {
 describe('SettingsAccountView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockedOrgApi.list.mockResolvedValue([])
     setActivePinia(createPinia())
   })
 
@@ -129,5 +144,25 @@ describe('SettingsAccountView', () => {
 
     expect(wrapper.text()).toContain('Platform administrator')
     expect(wrapper.get('a[href="/admin"]').text()).toBe('Open platform administration')
+  })
+
+  it('links to onboarding when the user has no organisation', async () => {
+    const { wrapper } = await mountProfile()
+    await flushPromises()
+
+    const link = wrapper.get('a[href="/onboarding"]')
+    expect(link.text()).toBe('Create organisation')
+  })
+
+  it('links to the organisation overview when one exists', async () => {
+    mockedOrgApi.list.mockResolvedValue([
+      { id: 'org-1', name: 'Acme', role: 'owner', state: 'ONLINE' },
+    ])
+    const { wrapper } = await mountProfile()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Acme')
+    expect(wrapper.get('a[href="/orgs/org-1/overview"]').text()).toBe('Open organisation')
+    expect(wrapper.find('a[href="/onboarding"]').exists()).toBe(false)
   })
 })

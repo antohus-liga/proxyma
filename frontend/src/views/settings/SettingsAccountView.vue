@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ShieldCheck } from '@lucide/vue'
 import PxButton from '@/components/ui/PxButton.vue'
@@ -7,12 +7,16 @@ import PxField from '@/components/ui/PxField.vue'
 import PxInput from '@/components/ui/PxInput.vue'
 import PxNotice from '@/components/ui/PxNotice.vue'
 import PxPanel from '@/components/ui/PxPanel.vue'
+import PxSkeleton from '@/components/ui/PxSkeleton.vue'
+import PxStatusBadge from '@/components/ui/PxStatusBadge.vue'
 import { asApiError } from '@/lib/api'
 import { mapProfileError, type ProfileFieldErrors } from '@/lib/account-errors'
 import { useAuthStore } from '@/stores/auth'
+import { useOrganisationsStore } from '@/stores/organisations'
 
 const { t } = useI18n()
 const auth = useAuthStore()
+const organisations = useOrganisationsStore()
 
 const form = reactive({
   displayName: auth.user?.display_name ?? '',
@@ -30,6 +34,20 @@ const accountType = computed(() =>
 const canSave = computed(
   () => !saving.value && form.displayName.trim() !== (auth.user?.display_name ?? ''),
 )
+const primaryOrg = computed(() => organisations.items[0] ?? null)
+const organisationsLoading = computed(
+  () => organisations.status === 'idle' || organisations.status === 'loading',
+)
+
+onMounted(() => {
+  if (auth.isAuthenticated && organisations.status === 'idle') {
+    void organisations.load()
+  }
+})
+
+function retryOrganisations() {
+  void organisations.load(true)
+}
 
 function validateDisplayName() {
   const displayName = form.displayName.trim()
@@ -159,6 +177,53 @@ async function onSubmit() {
     </PxPanel>
 
     <PxPanel
+      :title="t('account.organisation.title')"
+      :description="t('account.organisation.description')"
+    >
+      <div v-if="organisationsLoading" class="account-org__loading" aria-busy="true">
+        <PxSkeleton height="18px" width="55%" />
+        <PxSkeleton height="18px" width="35%" />
+      </div>
+
+      <PxNotice v-else-if="organisations.error" tone="danger" role="alert">
+        <p>{{ t('account.organisation.loadError') }}</p>
+        <PxButton
+          class="account-org__action"
+          variant="secondary"
+          size="sm"
+          @click="retryOrganisations"
+        >
+          {{ t('common.retry') }}
+        </PxButton>
+      </PxNotice>
+
+      <template v-else-if="primaryOrg">
+        <dl class="px-definition-list">
+          <dt>{{ t('account.organisation.name') }}</dt>
+          <dd>{{ primaryOrg.name }}</dd>
+          <dt>{{ t('account.organisation.state') }}</dt>
+          <dd><PxStatusBadge kind="org" :value="primaryOrg.state" /></dd>
+        </dl>
+        <div class="account-org__actions">
+          <PxButton :to="`/orgs/${primaryOrg.id}/overview`" variant="secondary">
+            {{ t('account.organisation.open') }}
+          </PxButton>
+        </div>
+      </template>
+
+      <template v-else>
+        <p class="account-form__detail-value">
+          {{ t('account.organisation.emptyDescription') }}
+        </p>
+        <div class="account-org__actions">
+          <PxButton to="/onboarding">
+            {{ t('account.organisation.create') }}
+          </PxButton>
+        </div>
+      </template>
+    </PxPanel>
+
+    <PxPanel
       v-if="isAdmin"
       :title="t('account.admin.title')"
       :description="t('account.admin.description')"
@@ -219,6 +284,21 @@ async function onSubmit() {
   display: flex;
   justify-content: flex-end;
   padding-block-start: var(--px-space-2);
+}
+
+.account-org__loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--px-space-3);
+}
+
+.account-org__actions {
+  display: flex;
+  margin-block-start: var(--px-space-5);
+}
+
+.account-org__action {
+  margin-block-start: var(--px-space-3);
 }
 
 @media (max-width: 767px) {

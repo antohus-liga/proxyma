@@ -91,6 +91,26 @@ test.describe('settings', () => {
     expect(linkBox!.y + linkBox!.height).toBeLessThanOrEqual(signOutBox!.y)
   })
 
+  test('links an account without an organisation back to onboarding', async ({ page }) => {
+    await mockSession(page)
+    await page.goto('/settings/account')
+
+    const sidebarLink = page
+      .locator('.app-sidebar')
+      .getByRole('link', { name: 'Create organisation' })
+    const settingsLink = page
+      .getByRole('main')
+      .getByRole('link', { name: 'Create organisation' })
+
+    await expect(sidebarLink).toHaveAttribute('href', '/onboarding')
+    await expect(settingsLink).toHaveAttribute('href', '/onboarding')
+    await expect(page.locator('.app-sidebar__wordmark')).toHaveAttribute('href', '/onboarding')
+
+    await sidebarLink.click()
+    await expect(page).toHaveURL(/\/onboarding$/)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Create your organisation')
+  })
+
   test('navigates between settings sections', async ({ page }) => {
     await mockSession(page)
     await page.goto('/settings/general')

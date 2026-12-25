@@ -36,6 +36,7 @@ const ptPT: typeof enGB = {
     traffic: 'Tráfego',
     organisationSwitcher: 'Organização',
     organisationContext: 'Organização',
+    createOrganisation: 'Criar organização',
     admin: {
       overview: 'Visão geral',
       users: 'Utilizadores',
@@ -88,6 +89,17 @@ const ptPT: typeof enGB = {
     },
   },
   account: {
+    organisation: {
+      title: 'Organização',
+      description: 'A organização associada à sua conta.',
+      emptyDescription:
+        'Ainda não tem uma organização. Crie uma para iniciar o seu proxy.',
+      create: 'Criar organização',
+      open: 'Abrir organização',
+      name: 'Nome',
+      state: 'Estado',
+      loadError: 'Não foi possível carregar as suas organizações. Tente novamente.',
+    },
     profile: {
       title: 'Perfil',
       description: 'O nome que a Proxyma mostra para si em todo o painel.',
