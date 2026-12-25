@@ -131,6 +131,10 @@ class OrgStreamService(
 			},
 		)
 		stream.attach(subscription)
+		// Flush headers immediately so EventSource fires `open` before the first
+		// log event or heartbeat. Without an initial frame Spring leaves the
+		// response uncommitted, making idle reconnects wait up to one heartbeat.
+		stream.sendConnected()
 		return emitter
 	}
 
@@ -248,6 +252,10 @@ class OrgStreamService(
 
 		fun sendHeartbeat() {
 			write(SseEmitter.event().comment("heartbeat"))
+		}
+
+		fun sendConnected() {
+			write(SseEmitter.event().comment("connected"))
 		}
 
 		private fun write(builder: SseEmitter.SseEventBuilder) {

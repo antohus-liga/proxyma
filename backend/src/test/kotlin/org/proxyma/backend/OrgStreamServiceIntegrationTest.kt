@@ -251,6 +251,23 @@ class OrgStreamServiceIntegrationTest : IntegrationTestBase() {
 	}
 
 	@Test
+	fun `stream sends an initial connected comment so clients open before the first event`() {
+		val clock = MutableClock(start)
+		val service = newService(clock)
+		val fixture = fixture(clock)
+		val ticket = service.mintTicket(fixture.principal, fixture.orgId).ticket.ticket
+		val emitter = service.open(fixture.orgId, ticket, null, null, null)
+		val recorder = SseRecorder()
+		recorder.initialize(emitter)
+
+		val initial = recorder.awaitRaw(Duration.ofMillis(500)) { it.contains(":connected") }
+		assertTrue(initial.contains(":connected"))
+		assertFalse(initial.contains(":heartbeat"))
+		assertFalse(initial.contains("event:"))
+		assertFalse(recorder.isComplete())
+	}
+
+	@Test
 	fun `heartbeat comments are sent on the configured interval`() {
 		val clock = MutableClock(start)
 		val service = newService(

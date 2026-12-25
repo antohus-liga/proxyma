@@ -474,9 +474,12 @@ Optional filters, applied server-side and parsed before consuming the ticket: `a
 | `config_status` | `{ "version": 8, "status": "applied" }`, or `{ "version": 8, "status": "rejected", "errors": [...] }`. Emitted only when an ack/rejection changes stored state; no SSE `id`. |
 | `proxy_status` | `{ "state": "OFFLINE" }` or `{ "state": "ONLINE", "running_config_version": 8 }`. Emitted only on actual heartbeat/stale-offline transitions; no SSE `id`. |
 | `ban` | **Design-stage, not implemented in M1.** |
+| connect | Comment line `:connected` sent immediately when the stream opens, flushing response headers so `EventSource` fires `open` before the first event or heartbeat; not dispatched as an SSE event. |
 | heartbeat | Comment line `:heartbeat` every ~15 seconds (`proxyma.stream.heartbeat-interval`), keeping the connection open through proxies; not dispatched as an SSE event. |
 
 ```text
+:connected
+
 id: 01JA…
 event: log
 data: {"id":"01JA…","timestamp":"2026-10-18T14:35:12.482Z","client_ip":"198.51.100.23","method":"GET","path":"/api/users","status":200,"upstream":"users-api","latency_ms":18,"action":"allowed","rule":"","config_version":7}
