@@ -9,12 +9,12 @@ Kotlin backend.
 > only what the backend actually serves today. If the two disagree about an
 > implemented endpoint, this file and the backend tests win.
 >
-> **M1 walking-skeleton slice implemented today:** auth/users, the admin API,
-> organisations (create/list/detail), config get/update/validate with ETags and
-> live config/proxy status over SSE, and the live stream ticket + SSE endpoint.
-> Members/invitations, org rename/delete/leave, config history, bans, log
-> search/history (`GET /logs`, `GET /logs/stats`), org audit and ban events on
-> SSE are still design-stage.
+> **Implemented today:** auth/users, the admin API, organisations
+> (create/list/detail), config get/update/validate with ETags and live
+> config/proxy status over SSE, and the live stream ticket + SSE endpoint.
+> Members/invitations, org rename/delete/leave, config history, backend ban
+> management, log search/history (`GET /logs`, `GET /logs/stats`), org audit
+> and ban events on SSE are still design-stage.
 
 ---
 

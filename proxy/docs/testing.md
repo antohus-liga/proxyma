@@ -1,7 +1,7 @@
 # Proxy testing
 
-> Status: design stage. This document describes how the proxy will be tested. It is separate from the README so the
-> README stays a quick start and the test strategy can grow without turning into a wall of commands.
+> Status: implemented strategy. This document describes how the proxy is tested. It is separate from the README so
+> the README stays a quick start and the test strategy can grow without turning into a wall of commands.
 
 ## 1. Test layers
 
@@ -148,8 +148,8 @@ Rules:
 - Assert on `path` exactly; assert that `message` contains a stable substring, not the whole sentence, so error
   wording can improve without breaking every fixture.
 - Keep the fixtures free of secrets and unrealistic values.
-- The Kotlin validator can later run the same directory, which is the shared test-case requirement from the
-  roadmap.
+- The Kotlin validator runs the same directory in backend tests, which satisfies the shared test-case
+  requirement from the roadmap.
 
 A test also asserts that every file in `valid/` passes both the JSON Schema and the semantic checks, and that
 every file in `invalid/` fails with the expected pointers.

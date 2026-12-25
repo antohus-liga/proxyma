@@ -1,8 +1,8 @@
 # Proxy architecture
 
-> Status: design stage. This document describes the intended Rust implementation of the proxy. The product-level
+> Status: implemented. This document describes how the Rust proxy is put together. The product-level
 > behaviour is defined in [`../../docs/architecture.md`](../../docs/architecture.md) and
-> [`../../docs/proxy-config.md`](../../docs/proxy-config.md); this document is about how the proxy is put together.
+> [`../../docs/proxy-config.md`](../../docs/proxy-config.md).
 
 ## 1. Scope
 
@@ -621,12 +621,9 @@ HTTP/2 downstream would need its own connection and timeout review.
 
 ## 14. Open questions
 
-These are implementation details that still need a decision with the backend or during M1/M2:
+The CONFIG stream (`allow_direct: true`), the `config_<org_id>` consumer name and backend reconciliation of those
+consumers are settled and implemented. Remaining decisions for later milestones:
 
-- The backend granting `$JS.API.DIRECT.GET.CONFIG.<org_id>.config` and creating the `CONFIG` stream with
-  `allow_direct: true`, plus the eventual-consistency caveat on replicated streams. See
-  [`nats-contract.md`](nats-contract.md#42-fetching-the-latest-config-on-restart).
-- Confirmation of the consumer name `config_<org_id>` and whether the backend recreates it during reconciliation.
 - Whether `X-Forwarded-For` should ever append instead of replace when the proxy is explicitly deployed behind
   a trusted load balancer.
 - The default request body size cap, if any. The MVP relies on timeouts and container limits.

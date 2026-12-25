@@ -1,6 +1,6 @@
 # Security
 
-> Status: design stage. This describes the intended security design. Parts of it, including authentication, refresh-token handling, admin access, config validation/upstream policy, hardened proxy container specs, config conflict/precondition handling and SSE ticket/session revalidation, are implemented in the M1 slice; [`api.md`](api.md) and [`../frontend/docs/API_CONTRACT.md`](../frontend/docs/API_CONTRACT.md) record the exact behaviour. Items are marked **default** where the choice is a sensible starting point rather than a settled decision. Per-org NATS credentials, bans, invitations, audit and ClickHouse history remain design-stage.
+> Status: active development. This describes the intended security design. Authentication and refresh-token handling, platform administration and audit, config validation/upstream policy, hardened proxy container specs, config conflict/precondition handling, SSE ticket/session revalidation, proxy ban enforcement/KV watches and auto-ban reporting are implemented; [`api.md`](api.md) and [`../frontend/docs/API_CONTRACT.md`](../frontend/docs/API_CONTRACT.md) record the exact behaviour. Items are marked **default** where the choice is a sensible starting point rather than a settled decision. Per-org NATS credentials, backend ban management/persistence, invitations and team management, org-wide audit and ClickHouse history remain design-stage.
 
 ## 1. Scope and goals
 

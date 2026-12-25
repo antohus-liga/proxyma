@@ -1,6 +1,6 @@
 # Architecture
 
-> Status: design stage. Everything below describes the intended design, not working code.
+> Status: active development. The proxy core, org lifecycle and hardened containers, config delivery/acks, live SSE stream and admin API are implemented; parts marked design-stage (per-org NATS credentials, org deletion, teams and org-wide audit, ClickHouse history, backend ban persistence) describe the intended design.
 
 ## 1. Overview
 

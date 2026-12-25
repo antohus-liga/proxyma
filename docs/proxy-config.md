@@ -1,6 +1,6 @@
 # Proxy configuration
 
-> Status: design stage. This is the contract between the dashboard, the backend and the proxy. If the schema changes, all three change with it.
+> Status: implemented contract. The proxy and backend both validate this schema using shared fixtures; the dashboard currently exposes it through a plain JSON editor, with structured route/limit/detection forms planned. If the schema changes, all three change with it.
 
 ## 1. Overview
 

@@ -32,7 +32,9 @@ The proxy never reads or writes a database and never talks to another organisati
 
 The proxy covers the proxy side of M1, M2, M3 and M6 in the root [roadmap](../docs/roadmap.md). The package
 layout, runtime model and crate choices are recorded in [docs/architecture.md](docs/architecture.md). The
-backend control plane and container orchestration are still being built.
+backend control plane, hardened container lifecycle, live SSE streaming and admin panel are also implemented;
+remaining platform work covers teams/invitations, org-wide audit, log history, backend ban persistence and
+per-org NATS credentials.
 
 ## Build
 

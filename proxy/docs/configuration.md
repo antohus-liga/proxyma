@@ -1,6 +1,6 @@
 # Proxy configuration
 
-> Status: design stage. This document defines the environment contract for the Rust proxy and how it obtains and
+> Status: implemented. This document defines the environment contract for the Rust proxy and how it obtains and
 > validates its org config. The config document itself is defined in
 > [`../../docs/proxy-config.md`](../../docs/proxy-config.md); this document does not repeat the schema.
 
@@ -14,8 +14,8 @@ The proxy has two kinds of configuration:
 | Org config | NATS config consumer (production) or a JSON file (development) | NATS message or `SIGHUP` |
 
 Process settings are read once at startup. Invalid or missing required settings are a fatal startup error with a
-clear message; the proxy does not start with guessed values. The names in this document are the intended contract;
-defaults may be tuned during implementation.
+clear message; the proxy does not start with guessed values. The names and defaults in this document are the
+implemented contract.
 
 Org config is validated and swapped at runtime. A rejected config never replaces the last good one.
 

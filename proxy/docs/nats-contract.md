@@ -1,6 +1,6 @@
 # NATS contract
 
-> Status: design stage. This is the interface between the backend and the Rust proxy. It is a contract: changing a
+> Status: implemented contract. This is the interface between the backend and the Rust proxy. Changing a
 > subject, consumer name or payload field changes both sides. Product-level context is in
 > [`../../docs/architecture.md`](../../docs/architecture.md#8-nats-subject-layout); this document records the exact
 > proxy-side behaviour.

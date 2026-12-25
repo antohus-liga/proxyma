@@ -1,8 +1,8 @@
 # API reference
 
-> Status: design stage, with the M1 walking-skeleton backend slice implemented. Field names and endpoints may change while the project is being built, and this file should change with them.
+> Status: active development. Auth/users, the admin API, organisation creation/listing/detail, config read/save/validate and live SSE streaming are implemented; members/invitations, org rename/delete/leave, config history, bans, log history/stats and org audit are design-stage. Field names and endpoints may change while the project is being built, and this file should change with them.
 >
-> **Implemented today:** auth/users, the admin API, `POST/GET /orgs`, `GET /orgs/{org_id}`, `GET/PUT /orgs/{org_id}/config`, `POST /orgs/{org_id}/config/validate`, `POST /orgs/{org_id}/stream/ticket`, `GET /orgs/{org_id}/stream`, durable `LOGS` consumption (`backend_logs`) and live SSE fan-out. Members/invitations, org rename/delete/leave, config history, bans, log search/history, org audit and ban events are design-stage. The frontend-facing exact contract is [`frontend/docs/API_CONTRACT.md`](../frontend/docs/API_CONTRACT.md).
+> **Implemented today:** auth/users, the admin API, `POST/GET /orgs`, `GET /orgs/{org_id}`, `GET/PUT /orgs/{org_id}/config`, `POST /orgs/{org_id}/config/validate`, `POST /orgs/{org_id}/stream/ticket`, `GET /orgs/{org_id}/stream`, durable `LOGS` consumption (`backend_logs`) and live SSE fan-out. Members/invitations, org rename/delete/leave, config history, backend ban management, log search/history, org audit and ban events are design-stage (proxy-side ban enforcement and KV watching are implemented). The frontend-facing exact contract is [`frontend/docs/API_CONTRACT.md`](../frontend/docs/API_CONTRACT.md).
 
 ## 1. Conventions
 
