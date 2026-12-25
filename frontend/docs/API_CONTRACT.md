@@ -5,10 +5,16 @@ HTTP API. It is written so a frontend engineer can integrate without reading the
 Kotlin backend.
 
 > **Important:** [`docs/api.md`](../../docs/api.md) describes the full intended
-> product API (organisations, config, bans, logs, audit, SSE). Most of those
-> endpoints are **design-stage and not implemented yet**. This file lists only
-> what the backend actually serves today. If the two disagree about an
+> product API (organisations, config, bans, logs, audit, SSE). This file lists
+> only what the backend actually serves today. If the two disagree about an
 > implemented endpoint, this file and the backend tests win.
+>
+> **Implemented today:** auth/users, the admin API, organisations
+> (create/list/detail), config get/update/validate with ETags and live
+> config/proxy status over SSE, and the live stream ticket + SSE endpoint.
+> Members/invitations, org rename/delete/leave, config history, backend ban
+> management, log search/history (`GET /logs`, `GET /logs/stats`), org audit
+> and ban events on SSE are still design-stage.
 
 ---
 
@@ -27,9 +33,11 @@ Kotlin backend.
 | Refresh token | `HttpOnly` cookie named `proxyma_refresh`, never in JSON |
 | Cookie path | `/api/v1/auth` (browser only sends it to auth endpoints) |
 | Cookie flags | `HttpOnly`, `SameSite=Strict`, `Secure` unless disabled for local HTTP |
-| Pagination | `items` + `next_cursor`; cursor is opaque; `null` means last page |
-| List order | Newest first |
+| Pagination | Admin lists use `items` + `next_cursor` (opaque; `null` = last page). Org list/config/SSE are not paginated. |
+| List order | Admin lists are newest first; `GET /orgs` is oldest first (`created_at, id`). |
 | Admin availability | Off by default; the routes return `404` unless enabled |
+| Config concurrency | `ETag: "<version>"` on `GET`; `If-Match: "<version>"` required on `PUT` |
+| Live stream | Single-use ticket from `POST /stream/ticket`, then SSE `GET /stream?ticket=…` |
 
 ### Implemented endpoint inventory
 
@@ -51,11 +59,19 @@ Kotlin backend.
 | `GET` | `/api/v1/admin/orgs` | Platform admin | Yes |
 | `GET` | `/api/v1/admin/orgs/{org_id}` | Platform admin | Yes |
 | `GET` | `/api/v1/admin/audit` | Platform admin | Yes |
+| `POST` | `/api/v1/orgs` | Access token | Yes |
+| `GET` | `/api/v1/orgs` | Access token | Yes |
+| `GET` | `/api/v1/orgs/{org_id}` | Org member | Yes |
+| `GET` | `/api/v1/orgs/{org_id}/config` | Org member | Yes |
+| `PUT` | `/api/v1/orgs/{org_id}/config` | Org member | Yes |
+| `POST` | `/api/v1/orgs/{org_id}/config/validate` | Org member | Yes |
+| `POST` | `/api/v1/orgs/{org_id}/stream/ticket` | Org member | Yes |
+| `GET` | `/api/v1/orgs/{org_id}/stream` | Stream ticket | Yes |
 | `GET` | `/actuator/health` | Public | Yes (ops only) |
 
-**Not implemented yet:** `/api/v1/orgs`, members, invitations, config, bans,
-logs, org audit, stream tickets, SSE. Do not build against those paths from
-`docs/api.md` yet.
+**Not implemented yet:** `PATCH/DELETE /orgs/{org_id}`, leaving an org, members,
+invitations, config history/restore, bans, log search/stats, org audit, and
+ban events on SSE. Do not build against those paths from `docs/api.md` yet.
 
 ---
 
@@ -148,7 +164,8 @@ document shape and `Content-Type: application/problem+json`.
 Rules:
 
 - Key order is fixed: `type`, `title`, `status`, `detail`, `instance`, `code`,
-  then `errors` only when non-empty.
+  then `errors` only when non-empty, then any endpoint-specific extras (today
+  only `current_version` on config `412`).
 - `type` is always `"about:blank"` today.
 - `title` is the HTTP reason phrase, e.g. `"Unauthorized"`, `"Forbidden"`.
 - `instance` is the request path.
@@ -164,7 +181,7 @@ Rules:
 | `400` | `MALFORMED_REQUEST` | Body is not readable JSON |
 | `400` | `INVALID_PARAMETER` | Bad query/path parameter, unknown `status`/`state`, invalid date, `from > to` |
 | `400` | `INVALID_CURSOR` | Admin list cursor is malformed or not a Proxyma cursor |
-| `401` | `UNAUTHORIZED` | Missing, malformed, expired or retired access token |
+| `401` | `UNAUTHORIZED` | Missing, malformed, expired or retired access token; or invalid/missing stream ticket/session binding |
 | `401` | `INVALID_CREDENTIALS` | Login email/password wrong (generic for unknown account too) |
 | `401` | `INVALID_REFRESH_TOKEN` | Refresh cookie missing, expired, revoked or replayed after the grace window |
 | `403` | `ACCOUNT_SUSPENDED` | Suspended account tries to log in, refresh, or use a valid access token on a normal route |
@@ -176,9 +193,12 @@ Rules:
 | `409` | `EMAIL_TAKEN` | Registration email already exists |
 | `409` | `REFRESH_IN_PROGRESS` | Refresh token was just rotated by a concurrent request; retry with the current cookie |
 | `409` | `CANNOT_SUSPEND_SELF` | Admin tried to suspend their own account |
+| `409` | `ORG_ALREADY_OWNED` | User already owns an organisation |
 | `409` | `CONFLICT` | Generic database constraint conflict |
-| `422` | `VALIDATION_FAILED` | Bean validation failed; inspect `errors` |
+| `412` | `PRECONDITION_FAILED` | Config `If-Match` is stale/malformed; carries `current_version` and current `ETag` |
+| `422` | `VALIDATION_FAILED` | Bean validation failed or config validation failed; inspect `errors` |
 | `422` | `WEAK_PASSWORD` | Password policy failed; inspect `errors` |
+| `428` | `PRECONDITION_REQUIRED` | Config `PUT` is missing `If-Match` |
 | `429` | `RATE_LIMITED` | Rate limit exhausted; honour `Retry-After` |
 | `500` | `INTERNAL_ERROR` | Unexpected server failure |
 
@@ -375,6 +395,304 @@ Validation errors return `422 VALIDATION_FAILED`.
 
 Frontend should treat a successful password change as a logout: forget the
 access token and send the user back to login.
+
+### 4.8 Organisations
+
+All org routes require a valid access token. Org-scoped routes check
+**membership first** and return `404 NOT_FOUND` for unknown orgs and for orgs
+the caller doesn't belong to (so outsiders cannot probe existence or burn
+per-org budgets).
+
+#### `POST /api/v1/orgs`
+
+Request:
+
+```json
+{ "name": "Acme" }
+```
+
+- `name` is trimmed and must be 1–64 characters.
+- A user can own at most one org. The owner membership is created in the same
+  transaction as the org and its default config v1.
+
+`201 Created`:
+
+```json
+{
+  "id": "b7a1e2d4-...",
+  "name": "Acme",
+  "role": "owner",
+  "state": "STARTING",
+  "created_at": "2026-10-18T14:30:00Z"
+}
+```
+
+The proxy container starts asynchronously in the background; the new org's
+config v1 is the explicit default document and has status `pending` until the
+proxy applies it.
+
+Errors: `409 ORG_ALREADY_OWNED`, `422 VALIDATION_FAILED` with
+`errors[0].path = "/name"`, `400 MALFORMED_REQUEST`, `401 UNAUTHORIZED`.
+
+#### `GET /api/v1/orgs`
+
+Every org the caller belongs to. No pagination yet; items are ordered by
+`created_at, id` (ascending).
+
+```json
+{
+  "items": [
+    { "id": "b7a1...", "name": "Acme", "role": "owner", "state": "ONLINE" },
+    { "id": "c93d...", "name": "Side project", "role": "member", "state": "OFFLINE" }
+  ]
+}
+```
+
+#### `GET /api/v1/orgs/{org_id}`
+
+```json
+{
+  "id": "b7a1...",
+  "name": "Acme",
+  "role": "owner",
+  "state": "ONLINE",
+  "proxy": {
+    "url": "http://127.0.0.1:20017",
+    "last_heartbeat_at": "2026-10-18T14:35:12Z",
+    "running_config_version": 2
+  },
+  "created_at": "2026-10-18T14:30:00Z"
+}
+```
+
+- `state`: `CREATING`, `STARTING`, `ONLINE`, `OFFLINE` or `DELETING`.
+- `proxy.url` is `null` until a port has been allocated.
+- `proxy.last_heartbeat_at` and `running_config_version` are `null` until the
+  proxy reports them.
+- Not a member or unknown org: `404 NOT_FOUND`.
+
+Members, invitations, `PATCH/DELETE /orgs/{org_id}` and
+`POST /orgs/{org_id}/leave` are not implemented yet.
+
+### 4.9 Proxy config
+
+The config document is validated by the backend with the same JSON Schema and
+semantic rules as the proxy (`proxy/schema/config.schema.json`, copied into the
+backend resources). Unknown fields, wrong types, out-of-range values, bad URLs,
+bad CIDRs, bad hex sequences, duplicate route ids and invalid HTTP methods are
+rejected with JSON Pointer paths into the config document. A config that is
+missing or not a JSON object reports `path: ""`.
+
+#### `GET /api/v1/orgs/{org_id}/config`
+
+`200 OK`:
+
+```json
+{
+  "version": 2,
+  "published_version": 2,
+  "applied_version": 1,
+  "status": "pending",
+  "updated_at": "2026-10-18T14:40:00Z",
+  "updated_by": { "user_id": "a21e...", "display_name": "Bo" },
+  "rejection": null,
+  "config": { "routes": [], "rate_limit": { "enabled": true, "requests": 100, "per": "minute" } }
+}
+```
+
+Response header:
+
+```http
+ETag: "2"
+```
+
+- `version` is the latest saved version (`latest_version`).
+- `published_version` is the last version published to NATS, or `null`.
+- `applied_version` is the last version the proxy acknowledged as applied, or
+  `null`.
+- `status`:
+  - `rejected` — the latest version has a stored proxy rejection;
+  - `applied` — `applied_version == version`;
+  - `pending` — otherwise (including a new org's default v1 before provisioning).
+- `updated_at` is the latest config row's `created_at`.
+- `updated_by` is `null` for the seeded default v1; otherwise the user who saved
+  that version.
+- `rejection` is `null`, or the proxy's error array
+  `[{ "path": "...", "message": "..." }]`.
+- `config` is the stored inner config document (no envelope fields).
+
+Errors: `404 NOT_FOUND` for outsiders/unknown org, `401 UNAUTHORIZED`.
+
+#### `PUT /api/v1/orgs/{org_id}/config`
+
+Requires an access token and `If-Match`:
+
+```http
+PUT /api/v1/orgs/b7a1.../config
+If-Match: "2"
+Content-Type: application/json
+```
+
+```json
+{ "config": { "routes": [], "rate_limit": { "enabled": true, "requests": 100, "per": "minute" } } }
+```
+
+Results:
+
+| HTTP | Body / headers | Meaning |
+|---|---|---|
+| `202 Accepted` | `{ "version": 3, "status": "pending" }`, `ETag: "3"` | New version saved in PostgreSQL; publish to NATS happens asynchronously (post-commit) and is retried by the scheduler. |
+| `200 OK` | `{ "version": 2, "status": "applied" \| "pending" \| "rejected" }`, `ETag: "2"` | Submitted config is canonically identical to the current version; no new version is created. |
+| `412 Precondition Failed` | Problem body with `code: "PRECONDITION_FAILED"`, extra `current_version`, and `ETag: "<current>"` | `If-Match` is stale or unparseable (including `"0"`, negative, decimals or garbage). Refetch config to merge. |
+| `428 Precondition Required` | `code: "PRECONDITION_REQUIRED"` | `If-Match` header is missing/blank. Checked before consuming the write budget. |
+| `422 VALIDATION_FAILED` | Problem body with `errors[]` | Config failed schema/semantic validation; nothing saved. |
+| `429 RATE_LIMITED` | Problem body plus `Retry-After` and budget headers | Per-org write budget exhausted (30/min by default). |
+| `404 NOT_FOUND` | `code: "NOT_FOUND"` | Membership is checked before `If-Match`, rate limits and validation. |
+
+Config write response headers (on successful `200`/`202`, and on `429`) advertise:
+
+```http
+RateLimit-Limit: 30
+RateLimit-Remaining: 29
+RateLimit-Reset: 42
+```
+
+Canonical equality ignores object member order, whitespace and equivalent number
+spellings (`1` vs `1.0`, `-0` vs `0`). New config rows are stored as canonical
+sorted-key JSON with `source = "user"`, `created_by_user_id` set to the caller,
+`schema_version = 1` and a SHA-256 hash of that canonical document. Saving a new
+version triggers an AFTER_COMMIT publish attempt; the periodic reconciler
+republishes anything where `published_version < version`.
+
+A valid non-identical save does **not** itself emit an SSE `config_status`
+event. Update local state optimistically from the `202` response, then wait for
+the proxy's `applied`/`rejected` event or poll `GET /config`.
+
+#### `POST /api/v1/orgs/{org_id}/config/validate`
+
+Same `{ "config": ... }` request body, no `If-Match`, no save and no publish.
+
+`200 OK`:
+
+```json
+{
+  "valid": false,
+  "errors": [
+    { "path": "/routes/1/upstream/url", "message": "must be a valid http or https URL" }
+  ]
+}
+```
+
+`valid: true` has `errors: []`. Membership is checked first (`404` for
+outsiders). This endpoint currently has no rate-limit headers and is not counted
+against the config-write budget.
+
+Config history endpoints (`GET /config/versions`, `GET /config/versions/{v}`,
+`POST .../restore`) are not implemented yet.
+
+### 4.10 Live stream (SSE)
+
+The stream carries live request logs plus `config_status` and `proxy_status`
+events. It is not replayable; history/search endpoints are not implemented yet.
+`ban` events are also not implemented yet.
+
+#### `POST /api/v1/orgs/{org_id}/stream/ticket`
+
+Requires a normal access token (`Authorization: Bearer ...`). Membership is
+checked first (`404` for outsiders). Access tokens issued by `/auth/login` and
+`/auth/refresh` include a `sid` claim carrying the refresh-token family ID; the
+ticket binds to that family and the caller's current `token_version`. A token
+without a valid session binding gets `401 UNAUTHORIZED`.
+
+`200 OK`:
+
+```json
+{ "ticket": "c2f9...", "expires_in": 30 }
+```
+
+Headers: `RateLimit-Limit: 30`, `RateLimit-Remaining`, `RateLimit-Reset`. The
+ticket budget is 30/min per user. `429 RATE_LIMITED` adds `Retry-After`.
+
+Tickets are opaque, in-memory, single-use, valid for about 30 seconds, and bound
+to the user, org, session family and token version. A ticket presented for a
+different org is rejected without being consumed for the correct org.
+
+#### `GET /api/v1/orgs/{org_id}/stream`
+
+This route is public at the security layer because browser `EventSource` cannot
+send an `Authorization` header; the single-use ticket authenticates it.
+
+Query parameters:
+
+| Param | Meaning |
+|---|---|
+| `ticket` | Required ticket from `POST .../stream/ticket` |
+| `action` | Optional, repeatable: `allowed`, `rate_limited`, `blocked`, `malicious` |
+| `ip` | Optional exact IPv4/IPv6 literal; IPv4-mapped IPv6 compares as IPv4 |
+| `status` | Optional HTTP status code (`100`–`599`) or class (`1xx`–`5xx`) |
+
+Filter validation happens before the ticket is consumed. Invalid filter values
+return `400 INVALID_PARAMETER` (and leave the ticket unused). Missing, blank,
+expired, reused, wrong-org or invalid-session tickets return
+`401 UNAUTHORIZED`.
+
+Response: `Content-Type: text/event-stream`. Example raw frames:
+
+```text
+:connected
+
+id: 01JA7Y6Z8K5Q3V4M2N1P0R9S8T
+event: log
+data: {"id":"01JA7Y6Z8K5Q3V4M2N1P0R9S8T","timestamp":"2026-10-18T14:35:12.482Z","client_ip":"198.51.100.23","method":"GET","path":"/api/users","status":200,"upstream":"users-api","latency_ms":18,"action":"allowed","rule":"","config_version":2}
+
+event: config_status
+data: {"version":3,"status":"rejected","errors":[{"path":"/routes/0/upstream/url","message":"bad"}]}
+
+event: proxy_status
+data: {"state":"ONLINE","running_config_version":2}
+
+:heartbeat
+```
+
+Event types:
+
+| `event` | SSE `id` | `data` |
+|---|---|---|
+| `log` | The log entry's `id` | Normalized log entry: `id`, `timestamp`, `client_ip`, `method`, `path`, `status`, `upstream`, `latency_ms`, `action`, `rule`, `config_version`. **No `org_id`**: the org comes from the subscribed stream. |
+| `config_status` | none | `{ "version": 8, "status": "applied" }` or `{ "version": 8, "status": "rejected", "errors": [{ "path": "...", "message": "..." }] }`. Emitted only when an ack/rejection changes stored state. |
+| `proxy_status` | none | `{ "state": "OFFLINE" }` or `{ "state": "ONLINE", "running_config_version": 7 }`. Emitted on actual online/offline transitions. |
+| comment | none | `:connected` immediately when the stream opens, flushing response headers so `EventSource` fires `open`; then `:heartbeat` every ~15 seconds. EventSource does not dispatch comments as events. |
+
+`action`/`ip`/`status` filters apply to `log` events only. Listener note: since
+every event is named, attach `addEventListener('log', ...)`,
+`addEventListener('config_status', ...)` and
+`addEventListener('proxy_status', ...)`; `EventSource.onmessage` only receives
+unnamed events and will not fire for these.
+
+Stream lifetime and security:
+
+- The backend revalidates active streams periodically (default every 1s):
+  account active, `token_version` unchanged, membership still present, org not
+  `DELETING`, refresh-token family still active/unexpired. If any check fails it
+  closes the stream.
+- Because the ticket is single-use, reconnecting (or opening a new tab) must
+  request a fresh ticket first. The dashboard retries with a capped exponential
+  backoff (maximum 5 seconds), retries immediately when the browser comes back
+  online or the tab becomes visible, and keeps `reconnecting` across a
+  temporarily deferred auth refresh (`SESSION_REFRESH_DELAYED`). The initial
+  `:connected` comment means the connection reaches `live` without waiting for
+  the first log or heartbeat.
+- Slow subscribers have a bounded per-subscriber queue (256 events); overflow
+  closes that connection instead of buffering without limit.
+- Log entries arrive from the durable NATS `backend_logs` consumer on the
+  `LOGS` stream. Each entry is revalidated by the backend (8 KiB limit, strict
+  UTF-8 JSON, no duplicate keys/trailing tokens, no unknown fields, field
+  types/limits, safe ID characters, valid action/timestamp/IP). Poison messages
+  are acknowledged and dropped rather than stalling ingestion.
+- The stream does not replay missed events; `Last-Event-ID` is accepted by the
+  browser but the backend does not backfill. After reconnect, refetch
+  `GET /config` and `GET /orgs/{org_id}`; log history backfill will arrive with
+  the future logs endpoint.
 
 ---
 
@@ -795,17 +1113,19 @@ fall back to `detail` for non-field errors.
 
 ---
 
-## 7. Rate limits for auth routes
+## 7. Rate limits
 
-Only these routes are rate limited today (plus `/admin/**` above).
+These routes are rate limited today (plus `/admin/**` above).
 
 | Route | Scope | Default |
 |---|---|---|
 | `POST /auth/register` | per client IP | 10/min |
 | `POST /auth/login` | per client IP **and** per normalised email | 10/min each |
 | `POST /auth/refresh` | per client IP | 30/min |
+| `PUT /orgs/{org_id}/config` | per org | 30/min |
+| `POST /orgs/{org_id}/stream/ticket` | per user | 30/min |
 
-Every rate-limited successful response advertises the **tightest** applicable
+Rate-limited **successful** responses advertise the **tightest** applicable
 budget:
 
 ```http
@@ -814,11 +1134,15 @@ RateLimit-Remaining: 9
 RateLimit-Reset: 47
 ```
 
-On `429`, the same headers are present plus `Retry-After`. `RateLimit-Reset` and
-`Retry-After` are seconds.
+On `429`, the budget headers are present plus `Retry-After`. `RateLimit-Reset`
+and `Retry-After` are seconds. For `PUT /config`, successful `200`/`202` and
+`429` carry the budget headers; `428` (missing `If-Match`) is checked before
+the budget and `412`/`422` do not currently add budget headers. Budgets are
+in-memory and reset when the backend restarts.
 
-`GET /users/me`, `PATCH /users/me`, `POST /users/me/password` and logout are not
-rate limited by the backend today.
+`GET /users/me`, `PATCH /users/me`, `POST /users/me/password`, logout,
+`GET /orgs`, `GET /orgs/{id}`, `GET /config`, `POST /config/validate` and
+`GET /stream` are not rate limited by the backend today.
 
 ---
 
@@ -848,6 +1172,21 @@ rate limited by the backend today.
 `id`, `name`, `state`, `owner`, `member_count`, `created_at`; detail adds
 `members` and `proxy`.
 
+### Org responses
+
+- `POST /orgs`: `id`, `name`, `role`, `state`, `created_at`.
+- `GET /orgs` item: `id`, `name`, `role`, `state`.
+- `GET /orgs/{id}`: `id`, `name`, `role`, `state`, `proxy`
+  (`url`, `last_heartbeat_at`, `running_config_version`) and `created_at`.
+- `GET /config`: `version`, `published_version`, `applied_version`, `status`,
+  `updated_at`, `updated_by` (`user_id`, `display_name` or `null`),
+  `rejection` (array or `null`), `config` (inner document).
+- `PUT /config` result: `version`, `status`.
+- `POST /config/validate` result: `valid`, `errors` (`path`, `message`).
+- `data` for SSE `log`: `id`, `timestamp`, `client_ip`, `method`, `path`,
+  `status`, `upstream`, `latency_ms`, `action`, `rule`, `config_version` (no
+  `org_id`).
+
 ### Enums
 
 | Enum | Values |
@@ -855,7 +1194,9 @@ rate limited by the backend today.
 | User status | `active`, `suspended` |
 | Org state | `CREATING`, `STARTING`, `ONLINE`, `OFFLINE`, `DELETING` |
 | Org role | `owner`, `co_owner`, `member` |
-| Config status (admin) | `applied`, `pending`, `rejected` |
+| Config status (admin and `GET/PUT /config`) | `applied`, `pending`, `rejected` |
+| Log action | `allowed`, `rate_limited`, `blocked`, `malicious` |
+| SSE event | `log`, `config_status`, `proxy_status` |
 | Audit target type | `user`, `org` |
 
 ---
@@ -876,8 +1217,21 @@ rate limited by the backend today.
 - [ ] Reset pagination cursors when filters change.
 - [ ] Honour `Retry-After` on `429`.
 - [ ] Render `errors[].path` / `errors[].message` for `422`.
-- [ ] Do not parse JWTs for permissions.
-- [ ] Do not assume the org/config/bans/logs/SSE endpoints exist yet.
+- [ ] Do not parse JWTs for permissions (same for the `sid` claim; it is internal
+      to refresh-token family binding and SSE revalidation).
+- [ ] Store the config `ETag` and send it back as `If-Match` on save.
+- [ ] On config `412`, refetch `GET /config` and use `current_version`/`ETag`
+      to reconcile; on `428`, always send `If-Match`.
+- [ ] Use `POST /config/validate` for live editor feedback (no state saved).
+- [ ] After config `202`, mark pending locally and wait for `config_status`
+      (`applied`/`rejected`) or refetch `GET /config`.
+- [ ] Request a fresh single-use ticket for every EventSource connection or
+      reconnect; never put the access token in a URL.
+- [ ] Attach `EventSource` listeners for `log`, `config_status` and
+      `proxy_status`; handle stream closure/revalidation by re-authenticating
+      or refetching org/config state.
+- [ ] Do not assume members, invitations, config history, bans, log history or
+      org audit endpoints exist yet.
 
 ---
 
@@ -888,10 +1242,20 @@ Backend implementation and tests that define the behaviour above:
 - `backend/src/main/kotlin/org/proxyma/backend/auth/`
 - `backend/src/main/kotlin/org/proxyma/backend/user/`
 - `backend/src/main/kotlin/org/proxyma/backend/admin/`
+- `backend/src/main/kotlin/org/proxyma/backend/organisation/`
+- `backend/src/main/kotlin/org/proxyma/backend/stream/`
+- `backend/src/main/kotlin/org/proxyma/backend/proxy/`
 - `backend/src/main/kotlin/org/proxyma/backend/security/`
 - `backend/src/main/kotlin/org/proxyma/backend/common/api/`
 - `backend/src/main/resources/application.properties`
 - `backend/src/test/kotlin/org/proxyma/backend/AuthIntegrationTest.kt`
+- `backend/src/test/kotlin/org/proxyma/backend/OrganisationIntegrationTest.kt`
+- `backend/src/test/kotlin/org/proxyma/backend/ConfigApiIntegrationTest.kt`
+- `backend/src/test/kotlin/org/proxyma/backend/ConfigValidatorTest.kt`
+- `backend/src/test/kotlin/org/proxyma/backend/OrgStreamServiceIntegrationTest.kt`
+- `backend/src/test/kotlin/org/proxyma/backend/LogIngestionHandlerTest.kt`
+- `backend/src/test/kotlin/org/proxyma/backend/LiveEventBrokerTest.kt`
+- `backend/src/test/kotlin/org/proxyma/backend/ProxyStatusHandlerIntegrationTest.kt`
 - `backend/src/test/kotlin/org/proxyma/backend/Admin*IntegrationTest.kt`
 - `backend/src/test/kotlin/org/proxyma/backend/RateLimitResponseTest.kt`
 - `backend/src/test/kotlin/org/proxyma/backend/CorsRejectionTest.kt`

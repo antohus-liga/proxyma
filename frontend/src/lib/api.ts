@@ -1,4 +1,4 @@
-const API_BASE = '/api/v1'
+export const API_BASE = '/api/v1'
 const DEFAULT_TIMEOUT_MS = 15_000
 
 export type User = {
@@ -23,6 +23,14 @@ export type ApiProblem = {
   instance: string
   code: string
   errors?: { path: string; message: string }[]
+  current_version?: number
+}
+
+export type ApiResponse<T> = {
+  data: T
+  status: number
+  headers: Headers
+  etag: string | null
 }
 
 export type RegisterInput = {
@@ -55,6 +63,7 @@ type RequestOptions = {
   body?: unknown
   timeoutMs?: number
   auth?: boolean
+  headers?: Record<string, string>
 }
 
 /**
@@ -66,12 +75,14 @@ export class ApiError extends Error {
   readonly status: number
   readonly problem: ApiProblem | null
   readonly retryAfterSeconds: number | null
+  readonly etag: string | null
 
   constructor(options: {
     code: string
     status?: number
     problem?: ApiProblem | null
     retryAfterSeconds?: number | null
+    etag?: string | null
   }) {
     super(options.problem?.detail || options.code)
     this.name = 'ApiError'
@@ -79,6 +90,7 @@ export class ApiError extends Error {
     this.status = options.status ?? options.problem?.status ?? 0
     this.problem = options.problem ?? null
     this.retryAfterSeconds = options.retryAfterSeconds ?? null
+    this.etag = options.etag ?? null
   }
 }
 
@@ -121,11 +133,11 @@ function readRetryAfter(response: Response): number | null {
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : null
 }
 
-async function request<T>(
+async function requestWithMeta<T>(
   path: string,
   options: RequestOptions = {},
   retriedAfterRefresh = false,
-): Promise<T> {
+): Promise<ApiResponse<T>> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
   const token = options.auth === false ? null : (authHooks?.getAccessToken() ?? null)
@@ -137,6 +149,7 @@ async function request<T>(
       headers: {
         Accept: 'application/json',
         ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...options.headers,
         ...(token === null ? {} : { Authorization: `Bearer ${token}` }),
       },
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -145,18 +158,20 @@ async function request<T>(
 
     if (!response.ok) {
       const problem = await readProblem(response)
+      const etag = response.headers.get('etag')
       const error = new ApiError({
         code: problem?.code ?? 'UNKNOWN',
         status: response.status,
         problem,
         retryAfterSeconds: readRetryAfter(response),
+        etag,
       })
 
       if (response.status === 401 && options.auth !== false && !retriedAfterRefresh && authHooks) {
         const outcome = await authHooks.refresh()
 
         if (outcome === 'refreshed') {
-          return request<T>(path, options, true)
+          return requestWithMeta<T>(path, options, true)
         }
 
         if (outcome === 'deferred') {
@@ -164,6 +179,7 @@ async function request<T>(
             code: 'SESSION_REFRESH_DELAYED',
             status: 401,
             problem,
+            etag,
           })
         }
       }
@@ -176,10 +192,20 @@ async function request<T>(
     }
 
     if (response.status === 204) {
-      return undefined as T
+      return {
+        data: undefined as T,
+        status: response.status,
+        headers: response.headers,
+        etag: response.headers.get('etag'),
+      }
     }
 
-    return (await response.json()) as T
+    return {
+      data: (await response.json()) as T,
+      status: response.status,
+      headers: response.headers,
+      etag: response.headers.get('etag'),
+    }
   } catch (error) {
     if (error instanceof ApiError) {
       throw error
@@ -195,11 +221,30 @@ async function request<T>(
   }
 }
 
+async function request<T>(
+  path: string,
+  options: RequestOptions = {},
+  retriedAfterRefresh = false,
+): Promise<T> {
+  return (await requestWithMeta<T>(path, options, retriedAfterRefresh)).data
+}
+
 /**
  * Authenticated JSON request used by feature API modules.
  */
 export function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   return request<T>(path, { auth: true, ...options })
+}
+
+/**
+ * Authenticated JSON request that also exposes response metadata such as the
+ * config version ETag and HTTP status.
+ */
+export function apiRequestWithMeta<T>(
+  path: string,
+  options: RequestOptions = {},
+): Promise<ApiResponse<T>> {
+  return requestWithMeta<T>(path, { auth: true, ...options })
 }
 
 export const api = {

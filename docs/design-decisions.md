@@ -1,6 +1,6 @@
 # Design decisions
 
-> Status: design stage. Each entry records a choice, the reasons, and what it costs, so future-us (and anyone reading the project) can see *why* things are the way they are and change them knowingly.
+> Status: living decision record. Each entry records a choice, the reasons, and what it costs, so future-us (and anyone reading the project) can see *why* things are the way they are and change them knowingly. See the [roadmap](roadmap.md) for what is implemented.
 
 ## How to read this
 

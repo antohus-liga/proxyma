@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
 import enGB from '@/i18n/locales/en-GB'
 import { api, ApiError, type ApiProblem, type LoginResponse } from '@/lib/api'
+import { orgApi } from '@/lib/org-api'
 import SignInView from '../SignInView.vue'
 import { createTestRouter } from './test-router'
 
@@ -21,7 +22,20 @@ vi.mock('@/lib/api', async (importOriginal) => {
   }
 })
 
+vi.mock('@/lib/org-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/org-api')>()
+
+  return {
+    ...actual,
+    orgApi: {
+      ...actual.orgApi,
+      list: vi.fn<typeof actual.orgApi.list>(),
+    },
+  }
+})
+
 const mockedApi = vi.mocked(api)
+const mockedOrgApi = vi.mocked(orgApi)
 
 const loginResponse: LoginResponse = {
   access_token: 'access-token',
@@ -77,6 +91,7 @@ async function submit(wrapper: Awaited<ReturnType<typeof mountSignIn>>['wrapper'
 describe('SignInView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockedOrgApi.list.mockResolvedValue([])
   })
 
   it('renders the sign-in form and the create-account link', async () => {
@@ -113,7 +128,7 @@ describe('SignInView', () => {
     )
   })
 
-  it('submits credentials and navigates to the app placeholder', async () => {
+  it('submits credentials and navigates to onboarding when there is no organisation', async () => {
     mockedApi.login.mockResolvedValue(loginResponse)
     const { wrapper, router } = await mountSignIn()
 
@@ -125,7 +140,21 @@ describe('SignInView', () => {
       email: 'ana@example.com',
       password: 'correct horse battery staple',
     })
-    expect(router.currentRoute.value.path).toBe('/settings/account')
+    expect(router.currentRoute.value.path).toBe('/onboarding')
+  })
+
+  it('navigates to the first organisation overview after sign in', async () => {
+    mockedApi.login.mockResolvedValue(loginResponse)
+    mockedOrgApi.list.mockResolvedValue([
+      { id: 'org-1', name: 'Acme', role: 'owner', state: 'STARTING' },
+    ])
+    const { wrapper, router } = await mountSignIn()
+
+    await wrapper.get('#sign-in-email').setValue('ana@example.com')
+    await wrapper.get('#sign-in-password').setValue('correct horse battery staple')
+    await submit(wrapper)
+
+    expect(router.currentRoute.value.path).toBe('/orgs/org-1/overview')
   })
 
   it('keeps the email and clears the password after invalid credentials', async () => {

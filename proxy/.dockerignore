@@ -6,4 +6,5 @@ target
 .env.*
 docs
 tests
+test-api
 README.md

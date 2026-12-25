@@ -7,7 +7,7 @@ import AppTopBar from './AppTopBar.vue'
 
 const props = withDefaults(
   defineProps<{
-    context?: 'settings' | 'admin'
+    context?: 'app' | 'settings' | 'admin'
   }>(),
   {
     context: 'settings',

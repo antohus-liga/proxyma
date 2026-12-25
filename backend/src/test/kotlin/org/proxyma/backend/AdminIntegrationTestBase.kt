@@ -36,6 +36,7 @@ import java.util.UUID
 		"proxyma.admin.enabled=true",
 		"proxyma.admin.rate-limit.requests-per-minute=10000",
 		"proxyma.admin.rate-limit.risky-per-minute=10000",
+		"proxyma.proxy.background-enabled=false",
 	],
 )
 abstract class AdminIntegrationTestBase {

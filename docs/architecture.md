@@ -1,6 +1,6 @@
 # Architecture
 
-> Status: design stage. Everything below describes the intended design, not working code.
+> Status: active development. The proxy core, org lifecycle and hardened containers, config delivery/acks, live SSE stream and admin API are implemented; parts marked design-stage (per-org NATS credentials, org deletion, teams and org-wide audit, ClickHouse history, backend ban persistence) describe the intended design.
 
 ## 1. Overview
 
@@ -128,7 +128,9 @@ sequenceDiagram
     end
 ```
 
-**Why this order?** The config and its audit entry are written in a single Postgres transaction, and only then is NATS contacted. If NATS is down or the publish fails, nothing is lost, because the config is saved and `published_version < version` tells the backend what is still owed.
+**Why this order?** The config (and, once M4 lands, its audit entry) is written in a single Postgres transaction, and only then is NATS contacted. If NATS is down or the publish fails, nothing is lost, because the config is saved and `published_version < version` tells the backend what is still owed.
+
+**M1 backend implementation note:** `PUT /orgs/{id}/config` currently locks `org_config_state` with `FOR UPDATE`, checks membership first, validates the inner document with the shared schema + proxy-parity semantic rules, treats canonically identical documents as a no-op (`200`, no version bump), and otherwise inserts a canonical sorted-key `org_configs` row (`source="user"`, creator, schema version, SHA-256 hash) and advances `latest_version` in the same transaction. `If-Match` missing/stale returns `428`/`412` (`current_version` extra + `ETag`). After commit a background listener attempts publish; the reconciliation scheduler still republishes pending versions. Acks update `applied_version`/rejection and publish live `config_status` events only on actual changes; an applied ack also advances `published_version` when it arrives before the publisher's post-publish mark commits, so a fast proxy cannot lose an ack to that race. Heartbeats reconcile a lagging `applied_version`/`published_version` up to the proxy's reported `config_version` (bounded by `latest_version`) and emit `config_status` when that heals a missed ack; heartbeats/stale-offline publish `proxy_status` transitions. Org audit entries are M4 work, not part of this M1 slice.
 
 **Retries.** A scheduled job in the backend republishes any org where `published_version < version`, with backoff. Publishing is idempotent, since the proxy ignores any version lower than or equal to the one it already runs.
 
@@ -164,7 +166,7 @@ flowchart LR
     BUF -- "batch insert<br/>every ~1s or N rows" --> CH[(ClickHouse)]
 ```
 
-**Live path.** The backend subscribes to the org's log subject and pushes entries to every browser currently watching that org. It does not wait for ClickHouse. Before opening a stream, the backend checks the user's JWT and org membership.
+**Live path.** The backend subscribes to `org.*.logs` with the durable `backend_logs` consumer and pushes validated entries to every browser currently watching that org. It does not wait for ClickHouse. In M1 the ClickHouse batch writer (Consumer B) is not implemented yet; only this live path exists. The backend always JetStream-acks log messages after handling, including malformed/poison payloads, so invalid input cannot stall the durable consumer. Before opening a stream the backend requires a single-use ticket minted through normal authenticated membership checks; active streams are periodically revalidated against account status, token version, membership, org state and refresh-token family (`sid`), and slow subscribers are disconnected on queue overflow. Log payloads are treated as untrusted: 8 KiB max, strict UTF-8 JSON, no duplicate keys/trailing tokens/unknown fields, safe ID chars, validated timestamp/IP/action/types/limits; payload `org_id` is ignored and the org comes from the subject. Live SSE events omit `org_id`.
 
 **History path.** A separate consumer buffers entries and inserts them into ClickHouse in batches (every second or every few thousand rows, whichever comes first). ClickHouse performs best with batched inserts, so the backend never inserts row by row.
 
@@ -374,7 +376,9 @@ stateDiagram-v2
     DELETING --> [*]: cleanup complete
 ```
 
-- **Heartbeat.** Each proxy publishes a small message on `org.<id>.heartbeat` at a fixed interval (for example every 5 seconds). If the backend hasn't seen one for a few intervals, the org is marked `OFFLINE`. It includes the proxy's current `config_version`.
+**M1 implementation note:** creating an org currently inserts it directly as `STARTING` with its owner, default config v1 and config state; the provisioning/reconciliation loop then publishes config v1, allocates a port and creates/starts the hardened container. A valid heartbeat marks `ONLINE` and advances `running_config_version` only up to the latest saved config version; if the proxy reports a version newer than `applied_version`, the backend also catches `applied_version`/`published_version` up to it and clears that version's rejection, healing a lost ack. It never exceeds `latest_version` or moves state backwards. The reconciliation loop marks stale `ONLINE`/`STARTING` rows `OFFLINE` and publishes a `proxy_status` live event for each transition; healthy heartbeat transitions publish the corresponding online event, and a heal that changes applied state publishes `config_status`. Deletion/cleanup and per-org credentials remain design-stage.
+
+- **Heartbeat.** Each proxy publishes a small message on `org.<id>.heartbeat` at a fixed interval (for example every 5 seconds). If the backend hasn't seen one for a few intervals (default timeout 30s), the org is marked `OFFLINE`. It includes the proxy's current `config_version`, which is also used to reconcile applied state when an ack was lost.
 - **Restart policy.** Containers are created with a Docker restart policy (`unless-stopped`), so Docker brings a crashed proxy back on its own.
 
 ### Proxy crash
@@ -438,7 +442,8 @@ The subject prefix doubles as the isolation boundary: every org owns everything 
 **Consumers:**
 
 - Each **proxy** uses a consumer filtered to its own `org.<id>.config` subject, starting from the last message.
-- The **backend** uses durable consumers for `LOGS` (one for live fan-out, one for the ClickHouse writer) and for `ACKS`, so nothing is lost if it restarts.
+- The **backend** uses durable consumers for `LOGS` and `ACKS`, so nothing is lost if it restarts. In M1 those are `backend_logs` on `LOGS` (`org.*.logs`, deliver-all, explicit ack, ack wait 30s) and `backend_acks` on `ACKS` (`org.*.config.ack`, deliver-new, explicit ack, ack wait 30s). The second `LOGS` consumer for the future ClickHouse batch writer is design-stage. Heartbeats remain plain NATS on `org.*.heartbeat`.
+- `backend_logs` always acks after invoking the log handler, including poison/invalid payloads, so a malformed entry cannot block delivery forever. `backend_acks` acks after successful handling and leaves failed handling unacked for redelivery.
 
 **Permissions per credential:**
 

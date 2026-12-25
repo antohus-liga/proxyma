@@ -25,6 +25,7 @@ function json(body: unknown, status = 200) {
 async function mockSession(page: Page) {
   await page.route('**/api/v1/auth/refresh', (route) => route.fulfill(json(loginResponse)))
   await page.route('**/api/v1/auth/logout', (route) => route.fulfill({ status: 204, body: '' }))
+  await page.route('**/api/v1/orgs', (route) => route.fulfill(json({ items: [] })))
 }
 
 test.describe('settings', () => {
@@ -88,6 +89,26 @@ test.describe('settings', () => {
 
     expect(linkBox!.y).toBeGreaterThan(sidebarBox!.y + sidebarBox!.height / 2)
     expect(linkBox!.y + linkBox!.height).toBeLessThanOrEqual(signOutBox!.y)
+  })
+
+  test('links an account without an organisation back to onboarding', async ({ page }) => {
+    await mockSession(page)
+    await page.goto('/settings/account')
+
+    const sidebarLink = page
+      .locator('.app-sidebar')
+      .getByRole('link', { name: 'Create organisation' })
+    const settingsLink = page
+      .getByRole('main')
+      .getByRole('link', { name: 'Create organisation' })
+
+    await expect(sidebarLink).toHaveAttribute('href', '/onboarding')
+    await expect(settingsLink).toHaveAttribute('href', '/onboarding')
+    await expect(page.locator('.app-sidebar__wordmark')).toHaveAttribute('href', '/onboarding')
+
+    await sidebarLink.click()
+    await expect(page).toHaveURL(/\/onboarding$/)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Create your organisation')
   })
 
   test('navigates between settings sections', async ({ page }) => {

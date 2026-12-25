@@ -2,7 +2,7 @@
 
 > *Always near, always here.*
 
-![Status](https://img.shields.io/badge/status-design%20stage-orange)
+![Status](https://img.shields.io/badge/status-MVP%20in%20progress-yellow)
 ![CI](https://github.com/antohus-liga/proxyma/actions/workflows/ci.yml/badge.svg)
 ![Frontend CI](https://github.com/antohus-liga/proxyma/actions/workflows/frontend.yml/badge.svg)
 ![Proxy CI](https://github.com/antohus-liga/proxyma/actions/workflows/proxy.yml/badge.svg)
@@ -25,20 +25,20 @@ It is **not** meant to be a production-scale proxy. It's a backend-focused proje
 Legend: ✅ done · 🚧 in progress · 📝 planned
 
 ### The proxy
-- 📝 **Rate limiting**: keep traffic in check
-- 📝 **API mapping**: route incoming paths to your upstream services
-- 📝 **Automatic IP blocking**: break a rule and your IP gets blocked
-- 📝 **Basic malicious byte-sequence detection**: catches the obvious nasties
-- 📝 **Zero-downtime config changes**: new settings apply instantly, with no restart and no dropped requests
+- ✅ **Rate limiting**: keep traffic in check
+- ✅ **API mapping**: route incoming paths to your upstream services
+- ✅ **Automatic IP blocking**: break a rule and your IP gets blocked (in-memory today; persistent bans are planned)
+- ✅ **Basic malicious byte-sequence detection**: catches the obvious nasties
+- ✅ **Zero-downtime config changes**: new settings apply instantly, with no restart and no dropped requests
 
 ### The platform
-- 📝 **One isolated proxy per organisation**: each org gets its own container
-- 📝 **Web dashboard**: configure the proxy and watch it work
-- 📝 **Live log stream**: see requests as they happen
+- 🚧 **One isolated proxy per organisation**: each org gets its own container (per-org NATS credentials and deletion cleanup are still planned)
+- 🚧 **Web dashboard**: configure the proxy and watch it work (auth, onboarding, overview, plain JSON config editor, live traffic and the admin panel are in; structured editors, teams, history and ban views are planned)
+- ✅ **Live log stream**: see requests as they happen (live only; searchable history is planned)
 - 📝 **Teams**: invite people to your org and manage the proxy together
-- 📝 **Roles**: owner, co-owner and member
-- 📝 **Audit trail**: every action inside an org is recorded, so you always know who changed what
-- 📝 **Admin panel**: operators can see users and orgs (metadata only) and suspend accounts
+- 🚧 **Roles**: owner, co-owner and member (the schema and owner role exist; invitations and role management are planned)
+- 🚧 **Audit trail**: every action inside an org is recorded, so you always know who changed what (platform-admin audit and admin actions on orgs are recorded; org-wide audit writes and viewing are planned)
+- ✅ **Admin panel**: operators can see users and orgs (metadata only) and suspend accounts
 
 ## Roles
 
@@ -55,7 +55,9 @@ Every organisation has an owner, and the owner can bring in others.
 | Assign roles | ❌ | ✅ | ✅ |
 | Delete the organisation | ❌ | ❌ | ✅ |
 
-Each account can create one organisation. Every action taken inside an org is audited.
+The table above is the target role matrix. Today an organisation is created with an
+owner membership; invitations, co-owner/member management, manual bans, org-wide audit
+and organisation deletion are not implemented yet. Platform-admin actions are audited.
 
 ## How it works
 
@@ -94,7 +96,11 @@ The details live in [`docs/architecture.md`](docs/architecture.md).
 
 ## Getting started
 
-> Proxyma is still in the design stage, so there's nothing to run yet. This section will be filled in as things get built.
+> Proxyma is in active development. The walking skeleton works end to end: register,
+> create an organisation, provision a hardened proxy container, edit its JSON config
+> and watch live request logs. Structured config editors, teams/invitations, persistent
+> ban management, ClickHouse log history, org-wide audit, org deletion and per-org NATS
+> credentials are still planned or in progress.
 
 **You'll need:**
 - JDK 21
@@ -102,28 +108,28 @@ The details live in [`docs/architecture.md`](docs/architecture.md).
 - Rust and Cargo
 - Docker (the backend uses it to spawn proxy containers)
 
-**Planned steps:**
-
-1. Start the supporting services (PostgreSQL, ClickHouse, NATS)
+1. Copy `backend/.env.example` to `backend/.env` and set `PROXYMA_JWT_SECRET`; the defaults connect to the
+   Compose services and the host Docker daemon. Compose also reads `DB_PASSWORD` from this file.
+2. Start the supporting services (PostgreSQL, ClickHouse, NATS)
 ```bash
-docker compose up -d
+docker compose --env-file backend/.env up -d
 ```
-2. Run the backend
+3. Build the proxy image the backend launches (default `proxyma-proxy:local`)
+```bash
+docker build -t proxyma-proxy:local ./proxy
+```
+4. Run the backend
 ```bash
 cd backend
-./gradlew bootRun
+./run.sh
 ```
-3. Run the dashboard
+5. Run the dashboard
 ```bash
 cd frontend
 bun install
 bun run dev
 ```
-4. Build the proxy image
-```bash
-docker build -t proxyma-proxy ./proxy
-```
-5. Open the dashboard (by default at `http://localhost:5173`), create an organisation, and you're in. The backend will spawn your proxy container from the image you just built.
+6. Open the dashboard (by default at `http://localhost:5173`), create an organisation, and you're in. The backend will spawn your proxy container from the image you just built. New proxies are bound to `127.0.0.1` on ports `20000-20999` and join the Compose `proxyma-data` network to reach NATS. To make proxies reachable on the LAN, set `PROXYMA_PROXY_BIND_ADDRESS=0.0.0.0` and `PROXYMA_PROXY_PUBLIC_HOST=<LAN IP or hostname>` in `backend/.env` and restart the backend; existing proxy containers must be recreated to pick up the new bind address. Set `PROXYMA_PROXY_UPSTREAM_DENY` in `backend/.env` to add extra forbidden upstream addresses/ports to the built-in infrastructure deny list. Host services used as upstreams must listen on `0.0.0.0` so the container can reach them through `host.docker.internal`.
 
 Platform administration is **off by default**. To use `/admin`, set `PROXYMA_ADMIN_ENABLED=true`
 in `backend/.env`, restart the backend, and grant your account platform-admin access:
@@ -169,17 +175,17 @@ The deeper stuff lives in [`docs/`](docs/):
 - [Security and isolation](docs/proxyma-security.md): how orgs are kept apart
 - [Proxy configuration](docs/proxy-config.md): everything you can configure
 - [API reference](docs/api.md): backend endpoints
-- [Roadmap](docs/roadmap.md): what's planned
+- [Roadmap](docs/roadmap.md): what's built and what's next
 
 ## Roadmap
 
-- [ ] Walking skeleton: create an org, spawn a proxy, push a route, see live logs
-- [ ] Proxy features: rate limiting, detection, auto-blocking, zero-downtime config reload
-- [ ] Reliable, isolated config delivery between backend and proxies
-- [ ] Teams, roles and audit trail
-- [ ] Searchable log history
-- [ ] Persistent IP bans
-- [ ] Admin panel
+- [x] Walking skeleton: create an org, spawn a proxy, push a route, see live logs
+- [x] Proxy features: rate limiting, detection, auto-blocking, zero-downtime config reload
+- [ ] Reliable, isolated config delivery between backend and proxies — 🚧 control channel, acks, retries, hardening and reconciliation are done; per-org NATS credentials and org deletion are pending
+- [ ] Teams, roles and audit trail — 🚧 auth, refresh rotation, rate limits, org switcher and platform audit are done; invitations, role management and org-wide audit are pending
+- [ ] Searchable log history — 🚧 live SSE log streaming is done; ClickHouse history/search and stats are pending
+- [ ] Persistent IP bans — 🚧 proxy KV ban enforcement and auto-ban reporting are done; backend persistence, ban API and dashboard are pending
+- [x] Admin panel
 - [ ] Release polish: demo, screenshots, contributor docs
 
 Details are in [`docs/roadmap.md`](docs/roadmap.md).

@@ -24,6 +24,9 @@ const MESSAGE_KEYS: Record<string, string> = {
   REAUTH_FAILED: 'errors.REAUTH_FAILED',
   ADMIN_CANNOT_TARGET_ADMIN: 'errors.ADMIN_CANNOT_TARGET_ADMIN',
   CANNOT_SUSPEND_SELF: 'errors.CANNOT_SUSPEND_SELF',
+  ORG_ALREADY_OWNED: 'errors.ORG_ALREADY_OWNED',
+  PRECONDITION_REQUIRED: 'errors.PRECONDITION_REQUIRED',
+  PRECONDITION_FAILED: 'errors.PRECONDITION_FAILED',
   UNKNOWN: 'errors.UNKNOWN',
 }
 
@@ -33,6 +36,15 @@ export function errorMessageKey(error: ApiError): string {
 
 export function isNotFoundError(error: ApiError): boolean {
   return error.status === 404 || error.code === 'NOT_FOUND'
+}
+
+export function isPreconditionConflict(error: ApiError): boolean {
+  return (
+    error.status === 412 ||
+    error.code === 'PRECONDITION_FAILED' ||
+    error.status === 428 ||
+    error.code === 'PRECONDITION_REQUIRED'
+  )
 }
 
 export function hasProblemPath(error: ApiError, path: string): boolean {

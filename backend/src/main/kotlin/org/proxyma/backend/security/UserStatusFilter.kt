@@ -73,6 +73,8 @@ class UserStatusFilter(
 			email = user.email,
 			displayName = user.displayName,
 			platformAdmin = user.platformAdmin,
+			sessionId = sessionId(authentication),
+			tokenVersion = tokenVersion,
 		)
 		val authorities = buildList {
 			add(SimpleGrantedAuthority("ROLE_USER"))
@@ -86,6 +88,10 @@ class UserStatusFilter(
 
 		filterChain.doFilter(request, response)
 	}
+
+	private fun sessionId(authentication: JwtAuthenticationToken): UUID? =
+		(authentication.token.claims["sid"] as? String)
+			?.let { raw -> runCatching { UUID.fromString(raw) }.getOrNull() }
 
 	private fun reject(
 		request: HttpServletRequest,

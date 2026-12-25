@@ -14,7 +14,7 @@ import { accountApi } from '@/lib/account-api'
 type AuthStatus = 'idle' | 'loading' | 'authenticated' | 'anonymous'
 
 const REFRESH_LEEWAY_SECONDS = 60
-const REFRESH_RETRY_SECONDS = 10
+export const REFRESH_RETRY_SECONDS = 10
 
 // A just-rotated token replayed inside the backend's reuse-grace window (30s by
 // default) is treated as a concurrent refresh, not theft. Keep retrying a

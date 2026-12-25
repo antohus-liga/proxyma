@@ -7,4 +7,7 @@ data class ProxymaPrincipal(
 	val email: String,
 	val displayName: String,
 	val platformAdmin: Boolean,
+	/** Refresh-token family ID from the access token's `sid` claim. */
+	val sessionId: UUID? = null,
+	val tokenVersion: Int = 0,
 )

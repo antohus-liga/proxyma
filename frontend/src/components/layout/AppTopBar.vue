@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { Menu, ShieldCheck } from '@lucide/vue'
 import PxIconButton from '@/components/ui/PxIconButton.vue'
+import PxStatusBadge from '@/components/ui/PxStatusBadge.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useOrgStreamStore } from '@/stores/org-stream'
 
 const props = defineProps<{
-  context: 'settings' | 'admin'
+  context: 'app' | 'settings' | 'admin'
   drawerOpen: boolean
   sidebarId: string
 }>()
@@ -16,9 +19,37 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const route = useRoute()
 const auth = useAuthStore()
+const stream = useOrgStreamStore()
 
 const initials = computed(() => auth.user?.display_name.trim().charAt(0).toUpperCase() ?? '?')
+
+const contextLabelKey = computed(() => {
+  if (props.context === 'admin') {
+    return 'nav.adminSection'
+  }
+
+  if (props.context === 'settings') {
+    return 'nav.settings'
+  }
+
+  switch (route.name) {
+    case 'org-overview':
+      return 'nav.overview'
+    case 'org-routes':
+      return 'nav.routes'
+    case 'org-traffic':
+      return 'nav.traffic'
+    default:
+      return 'nav.organisationContext'
+  }
+})
+
+const streamState = computed(() => stream.displayState)
+const showStreamStatus = computed(
+  () => props.context === 'app' && (stream.connection !== 'idle' || stream.paused),
+)
 </script>
 
 <template>
@@ -38,7 +69,15 @@ const initials = computed(() => auth.user?.display_name.trim().charAt(0).toUpper
         <ShieldCheck :size="15" aria-hidden="true" />
         {{ t('nav.adminSection') }}
       </span>
-      <span v-else class="app-topbar__context-label">{{ t('nav.settings') }}</span>
+      <span v-else class="app-topbar__context-label">{{ t(contextLabelKey) }}</span>
+      <span
+        v-if="props.context === 'app'"
+        class="app-topbar__stream"
+        role="status"
+        aria-live="polite"
+      >
+        <PxStatusBadge v-if="showStreamStatus" kind="stream" :value="streamState" />
+      </span>
     </div>
 
     <div v-if="auth.user" class="app-topbar__account">
@@ -70,8 +109,16 @@ const initials = computed(() => auth.user?.display_name.trim().charAt(0).toUpper
 }
 
 .app-topbar__context {
+  display: flex;
   min-width: 0;
   flex: 1;
+  align-items: center;
+  gap: var(--px-space-2);
+}
+
+.app-topbar__stream {
+  display: inline-flex;
+  align-items: center;
 }
 
 .app-topbar__context-label {

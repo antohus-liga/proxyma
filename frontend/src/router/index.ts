@@ -3,11 +3,13 @@ import { createRouter, createWebHistory } from 'vue-router'
 import HomeView from '../views/HomeView.vue'
 import { i18n } from '@/i18n'
 import { useAuthStore } from '@/stores/auth'
+import { useOrganisationsStore } from '@/stores/organisations'
 
 declare module 'vue-router' {
   interface RouteMeta {
     titleKey?: string
     requiresAuth?: boolean
+    requiresOrg?: boolean
     requiresAdmin?: boolean
     guestOnly?: boolean
   }
@@ -33,6 +35,41 @@ const router = createRouter({
       name: 'create-account',
       component: () => import('../views/CreateAccountView.vue'),
       meta: { titleKey: 'auth.createAccount.meta.title', guestOnly: true },
+    },
+    {
+      path: '/onboarding',
+      name: 'onboarding',
+      component: () => import('../views/OnboardingView.vue'),
+      meta: { titleKey: 'orgs.onboarding.meta.title', requiresAuth: true },
+    },
+    {
+      path: '/orgs/:orgId',
+      component: () => import('../views/org/OrgLayoutView.vue'),
+      meta: { requiresAuth: true, requiresOrg: true },
+      children: [
+        {
+          path: '',
+          redirect: (to) => ({ name: 'org-overview', params: { orgId: to.params.orgId } }),
+        },
+        {
+          path: 'overview',
+          name: 'org-overview',
+          component: () => import('../views/org/OverviewView.vue'),
+          meta: { titleKey: 'overview.meta.title' },
+        },
+        {
+          path: 'routes',
+          name: 'org-routes',
+          component: () => import('../views/org/RoutesView.vue'),
+          meta: { titleKey: 'routes.meta.title' },
+        },
+        {
+          path: 'traffic',
+          name: 'org-traffic',
+          component: () => import('../views/org/TrafficView.vue'),
+          meta: { titleKey: 'traffic.meta.title' },
+        },
+      ],
     },
     {
       path: '/settings',
@@ -136,6 +173,7 @@ watch(i18n.global.locale, () => {
 
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
+  const orgs = useOrganisationsStore()
 
   if ((to.meta.requiresAuth || to.meta.guestOnly) && auth.status === 'idle') {
     await auth.bootstrap()
@@ -153,6 +191,23 @@ router.beforeEach(async (to) => {
     return { name: 'sign-in', query }
   }
 
+  if (to.meta.requiresOrg) {
+    if (orgs.status === 'idle') {
+      await orgs.load()
+    }
+
+    const orgId = typeof to.params.orgId === 'string' ? to.params.orgId : ''
+
+    if (orgs.status === 'ready' && (!orgId || !orgs.findSummary(orgId))) {
+      return {
+        name: 'not-found',
+        params: { pathMatch: to.path.split('/').filter(Boolean) },
+        query: to.query,
+        hash: to.hash,
+      }
+    }
+  }
+
   if (to.meta.requiresAdmin && !auth.user?.is_platform_admin) {
     return {
       name: 'not-found',
@@ -163,7 +218,11 @@ router.beforeEach(async (to) => {
   }
 
   if (to.meta.guestOnly && auth.isAuthenticated) {
-    return { name: 'settings-account' }
+    if (orgs.status === 'idle') {
+      await orgs.load()
+    }
+
+    return { path: orgs.landingPath() }
   }
 
   return true

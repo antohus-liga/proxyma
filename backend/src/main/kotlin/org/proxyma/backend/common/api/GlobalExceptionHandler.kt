@@ -30,7 +30,7 @@ class GlobalExceptionHandler {
 
 	@ExceptionHandler(ApiException::class)
 	fun handleApiException(ex: ApiException, request: HttpServletRequest): ResponseEntity<Map<String, Any?>> =
-		problem(ex.status, ex.code, ex.message, request, ex.errors, ex.headers)
+		problem(ex.status, ex.code, ex.message, request, ex.errors, ex.headers, ex.extras)
 
 	@ExceptionHandler(MethodArgumentNotValidException::class)
 	fun handleValidation(
@@ -127,9 +127,10 @@ class GlobalExceptionHandler {
 		request: HttpServletRequest,
 		errors: List<ApiError> = emptyList(),
 		headers: HttpHeaders = HttpHeaders(),
+		extras: Map<String, Any?> = emptyMap(),
 	): ResponseEntity<Map<String, Any?>> =
 		ResponseEntity.status(status)
 			.headers(headers)
 			.contentType(MediaType.APPLICATION_PROBLEM_JSON)
-			.body(ApiProblem.body(status, code, detail, request.requestURI, errors))
+			.body(ApiProblem.body(status, code, detail, request.requestURI, errors, extras))
 }

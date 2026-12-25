@@ -13,11 +13,13 @@ import { asApiError } from '@/lib/api'
 import { mapAuthError, type AuthField, type AuthFieldErrors } from '@/lib/auth-errors'
 import { buildAuthPath, safeRedirect } from '@/lib/redirect'
 import { useAuthStore } from '@/stores/auth'
+import { useOrganisationsStore } from '@/stores/organisations'
 
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const organisations = useOrganisationsStore()
 
 const initialEmail = typeof route.query.email === 'string' ? route.query.email : ''
 const form = reactive({
@@ -139,7 +141,8 @@ async function onSubmit() {
 
   try {
     await auth.signIn(form.email.trim(), form.password)
-    await router.replace(redirectTarget.value ?? '/settings/account')
+    await organisations.load(true)
+    await router.replace(redirectTarget.value ?? organisations.landingPath())
   } catch (cause) {
     const mapped = mapAuthError(asApiError(cause))
 

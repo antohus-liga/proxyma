@@ -25,9 +25,17 @@ class RefreshTokenService(
 
 	private val random = SecureRandom()
 
-	data class IssuedRefresh(val rawToken: String, val expiresAt: Instant)
+	data class IssuedRefresh(
+		val rawToken: String,
+		val expiresAt: Instant,
+		val familyId: UUID,
+	)
 
-	data class Rotation(val userId: UUID, val refresh: IssuedRefresh)
+	data class Rotation(
+		val userId: UUID,
+		val familyId: UUID,
+		val refresh: IssuedRefresh,
+	)
 
 	@Transactional
 	fun issue(
@@ -52,7 +60,7 @@ class RefreshTokenService(
 				familyExpiresAt = familyDeadline,
 			),
 		)
-		return IssuedRefresh(raw, expiresAt)
+		return IssuedRefresh(raw, expiresAt, familyId)
 	}
 
 	/**
@@ -119,7 +127,11 @@ class RefreshTokenService(
 
 		// Report the replacement's expiry, not the one it replaced: the cookie's
 		// Max-Age must slide with the token, otherwise it expires on the old date.
-		return Rotation(token.userId, IssuedRefresh(rawReplacement, replacement.expiresAt))
+		return Rotation(
+			token.userId,
+			token.familyId,
+			IssuedRefresh(rawReplacement, replacement.expiresAt, token.familyId),
+		)
 	}
 
 	@Transactional

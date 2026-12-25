@@ -79,7 +79,7 @@ Before a UI change is considered done:
 
 ### 1.5 Current repository reality
 
-At the time of writing, the frontend implements the design tokens and primitives, the public homepage, authentication, the application shell, account profile and password settings, and platform administration. Organisation and proxy surfaces are still planned. This guide therefore describes both the implemented system and the target for surfaces that do not exist yet; status notes in section 9 mark what is live. Accidental drift in the codebase does not override this guide.
+At the time of writing, the frontend implements the design tokens and primitives, the public homepage, authentication, the application shell, account profile and password settings, platform administration, and the M1 organisation surfaces: organisation onboarding/switcher, Overview with proxy and config status, the plain JSON config editor (`Routes`), and the live Traffic view over SSE. Structured route/rate-limit/detection editors, config history, bans, team, org audit, log history/backfill and traffic charts are still planned. This guide therefore describes both the implemented system and the target for surfaces that do not exist yet; status notes in section 9 mark what is live. Accidental drift in the codebase does not override this guide.
 
 ---
 
@@ -797,7 +797,7 @@ export default {
 7. Settings (sidebar footer, above Sign out)
 8. Admin (separate section, bottom of the body, platform admins only)
 
-Until organisation and proxy surfaces exist, the sidebar shows only **Settings**. Settings contains Account, General, and Security; Account is a section within Settings rather than a competing top-level item. Add an Organisations section when organisation surfaces exist.
+When signed in without an organisation, the sidebar shows a **Create organisation** link (and the wordmark points to onboarding). With at least one organisation, it shows the org switcher and **Overview / Routes / Traffic**. Settings contains Account, General, and Security; Account is a section within Settings rather than a competing top-level item.
 
 Settings sits in the sidebar footer directly above Sign out. The primary navigation and the platform-administration section stay in the body.
 
@@ -1488,6 +1488,8 @@ These patterns describe the product surfaces implied by the API and security doc
 
 ### 9.2 Organisation onboarding
 
+**Status (M1):** implemented as `/onboarding`. Existing owners are redirected to their organisation; the optional slug preview is not part of the M1 form because the backend does not expose slugs.
+
 **Flow**
 
 1. The user signs in without an organisation.
@@ -1531,6 +1533,8 @@ Ordered rules that decide where each request goes.
 
 ### 9.4 Overview
 
+**Status (M1):** implemented with the proxy status band, config status/rejection panel and recent live activity from the current tab's SSE stream. Metric cards, traffic/latency charts and history-backed recent activity are deferred until `/logs/stats` and log history exist.
+
 **Purpose:** answer “is my proxy healthy, and what is happening?” in under five seconds.
 
 **Order**
@@ -1550,6 +1554,8 @@ Ordered rules that decide where each request goes.
 - Do not show a latency card if the API cannot supply latency aggregates; show the metric as unavailable rather than inventing a number.
 
 ### 9.5 Routes and proxy configuration
+
+**Status (M1):** `/routes` implements the plain JSON editor for the whole config document, with Validate, Save (`If-Match`/ETag), pending/applied/rejected feedback, 412 compare/reload conflict handling, 422 errors and 429 countdown. The structured routes list/editor, section tabs and config history are deferred to M2/later slices.
 
 **Surfaces:** Routes list, route editor, rate limits, detection, auto-block, trusted IPs, client IP, config history.
 
@@ -1630,6 +1636,8 @@ Use tabs or a secondary sidebar inside the Routes area:
 - Selecting a version opens a read-only detail. Restoring a version requires confirmation and a new save.
 
 ### 9.6 Traffic
+
+**Status (M1):** `/traffic` implements Live only, with the shared single-use-ticket SSE connection, pause/pending count, bounded 500-row buffer, connection states/banner, action/IP/status filters and a plain-text log detail dialog. History, backfill and traffic charts are deferred until the backend log endpoints exist.
 
 **Tabs:** Live, History.
 
@@ -1716,7 +1724,7 @@ Use tabs or a secondary sidebar inside the Routes area:
   - Appearance: System / Light / Dark.
   - Language: only when more than one locale is registered. The control also lives in the public footer and auth card so users can override browser detection before signing in.
 - Security: password change. Current password, new password, confirm. A successful change invalidates every session and forces a new sign-in; explain this before saving.
-- Organisation: add a section when organisation surfaces exist. Name, proxy URL, timezone display preference if added, danger zone for deletion.
+- Organisation: the Account page includes an Organisation panel. Without an org it links to onboarding; with an org it shows its name/state and links to the Overview. Name editing, proxy URL details, timezone preference and deletion remain deferred with their backend endpoints.
 
 **MUST**
 
@@ -3320,3 +3328,5 @@ The UI maps `problem+json.code` to a message key. It never displays the raw code
 | 1.2 | 6 November 2026 | Add the `pt-PT` catalogue, locale detection and persistence, and the language switcher in the public footer, auth card, and app sidebar. |
 | 1.3 | 6 November 2026 | Replace the Account destination with Settings; move preferences into Settings → General and place Settings directly above Sign out in the sidebar footer. |
 | 1.4 | 10 November 2026 | Align Sign out with the navigation item footprint in the sidebar footer (36px height, 14px label, 16px icon, 12px gutter); correct the documented navigation gutter from 8px to 12px. |
+| 1.5 | 25 December 2026 | Implement M1 organisation dashboard surfaces (onboarding, org switcher, Overview, plain JSON config editor, live Traffic SSE) using the existing tokens and primitives; document deferred structured editors, charts, history and backfill. |
+| 1.6 | 25 December 2026 | Add a clear route back to onboarding from Settings when the user has no organisation: sidebar Create organisation link, onboarding-pointed wordmark, and an Organisation panel in Settings → Account. |
