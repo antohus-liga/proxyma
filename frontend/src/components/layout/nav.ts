@@ -1,5 +1,14 @@
 import type { Component } from 'vue'
-import { Building2, LayoutDashboard, ScrollText, Settings, ShieldCheck, Users } from '@lucide/vue'
+import {
+  Activity,
+  Building2,
+  LayoutDashboard,
+  Route,
+  ScrollText,
+  Settings,
+  ShieldCheck,
+  Users,
+} from '@lucide/vue'
 
 export type AppNavItem = {
   labelKey: string
@@ -7,7 +16,25 @@ export type AppNavItem = {
   icon: Component
 }
 
-export const appNavItems: AppNavItem[] = []
+export function appNavItems(orgId: string): AppNavItem[] {
+  return [
+    {
+      labelKey: 'nav.overview',
+      to: `/orgs/${orgId}/overview`,
+      icon: LayoutDashboard,
+    },
+    {
+      labelKey: 'nav.routes',
+      to: `/orgs/${orgId}/routes`,
+      icon: Route,
+    },
+    {
+      labelKey: 'nav.traffic',
+      to: `/orgs/${orgId}/traffic`,
+      icon: Activity,
+    },
+  ]
+}
 
 export const settingsNavItems: AppNavItem[] = [
   {

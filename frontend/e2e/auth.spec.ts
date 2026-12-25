@@ -47,6 +47,13 @@ async function mockSignIn(page: Page) {
     }),
   )
   await page.route('**/api/v1/auth/logout', (route) => route.fulfill({ status: 204, body: '' }))
+  await page.route('**/api/v1/orgs', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ items: [] }),
+    }),
+  )
 }
 
 test.describe('sign in', () => {
@@ -59,15 +66,9 @@ test.describe('sign in', () => {
     await page.getByLabel(/^Password/).fill('correct horse battery staple')
     await page.getByRole('button', { name: 'Sign in' }).click()
 
-    await expect(page).toHaveURL(/\/settings\/account$/)
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Settings')
-    await expect(page.getByLabel('Display name')).toHaveValue('Ana')
-    await expect(page.getByRole('main').getByText('ana@example.com')).toBeVisible()
-    await expect(
-      page
-        .getByRole('navigation', { name: 'Settings sections' })
-        .getByRole('link', { name: 'Account' }),
-    ).toHaveAttribute('aria-current', 'page')
+    await expect(page).toHaveURL(/\/onboarding$/)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Create your organisation')
+    await expect(page.getByRole('banner').getByText('ana@example.com')).toBeVisible()
     await expect(
       page.locator('.app-sidebar').getByRole('link', { name: 'Settings' }),
     ).toBeVisible()

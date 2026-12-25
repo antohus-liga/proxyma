@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { LogOut, ShieldCheck } from '@lucide/vue'
+import OrgSwitcher from '@/components/org/OrgSwitcher.vue'
 import PxButton from '@/components/ui/PxButton.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useOrganisationsStore } from '@/stores/organisations'
 import AppNav from './AppNav.vue'
 import { appNavItems, adminNavItems, settingsNavItems } from './nav'
 
@@ -13,11 +15,39 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const organisations = useOrganisationsStore()
 const signingOut = ref(false)
 
 const isAdmin = computed(() => auth.user?.is_platform_admin === true)
+const activeOrgId = computed(() =>
+  typeof route.params.orgId === 'string' ? route.params.orgId : '',
+)
+const navOrgId = computed(() => activeOrgId.value || organisations.items[0]?.id || '')
+const showOrgNavigation = computed(
+  () => Boolean(navOrgId.value) && organisations.items.length > 0,
+)
+const mainNavItems = computed(() =>
+  showOrgNavigation.value ? appNavItems(navOrgId.value) : [],
+)
+const wordmarkTo = computed(() =>
+  showOrgNavigation.value ? `/orgs/${navOrgId.value}/overview` : '/settings/account',
+)
+
+function loadOrganisationsForNav() {
+  if (auth.isAuthenticated && organisations.status === 'idle') {
+    void organisations.load()
+  }
+}
+
+onMounted(loadOrganisationsForNav)
+
+watch(
+  () => auth.isAuthenticated,
+  () => loadOrganisationsForNav(),
+)
 
 async function onSignOut() {
   if (signingOut.value) {
@@ -40,18 +70,20 @@ async function onSignOut() {
     <div class="app-sidebar__header">
       <RouterLink
         class="app-sidebar__wordmark"
-        to="/settings/account"
+        :to="wordmarkTo"
         :aria-label="t('app.homeLabel')"
         @click="emit('navigate')"
       >
         {{ t('app.wordmark') }}
       </RouterLink>
+
+      <OrgSwitcher v-if="showOrgNavigation" @navigate="emit('navigate')" />
     </div>
 
     <div class="app-sidebar__body">
       <AppNav
-        v-if="appNavItems.length > 0"
-        :items="appNavItems"
+        v-if="mainNavItems.length > 0"
+        :items="mainNavItems"
         :label="t('nav.mainSection')"
         @navigate="emit('navigate')"
       />

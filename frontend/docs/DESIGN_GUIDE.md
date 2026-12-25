@@ -79,7 +79,7 @@ Before a UI change is considered done:
 
 ### 1.5 Current repository reality
 
-At the time of writing, the frontend implements the design tokens and primitives, the public homepage, authentication, the application shell, account profile and password settings, and platform administration. Organisation and proxy surfaces are still planned. This guide therefore describes both the implemented system and the target for surfaces that do not exist yet; status notes in section 9 mark what is live. Accidental drift in the codebase does not override this guide.
+At the time of writing, the frontend implements the design tokens and primitives, the public homepage, authentication, the application shell, account profile and password settings, platform administration, and the M1 organisation surfaces: organisation onboarding/switcher, Overview with proxy and config status, the plain JSON config editor (`Routes`), and the live Traffic view over SSE. Structured route/rate-limit/detection editors, config history, bans, team, org audit, log history/backfill and traffic charts are still planned. This guide therefore describes both the implemented system and the target for surfaces that do not exist yet; status notes in section 9 mark what is live. Accidental drift in the codebase does not override this guide.
 
 ---
 
@@ -1488,6 +1488,8 @@ These patterns describe the product surfaces implied by the API and security doc
 
 ### 9.2 Organisation onboarding
 
+**Status (M1):** implemented as `/onboarding`. Existing owners are redirected to their organisation; the optional slug preview is not part of the M1 form because the backend does not expose slugs.
+
 **Flow**
 
 1. The user signs in without an organisation.
@@ -1531,6 +1533,8 @@ Ordered rules that decide where each request goes.
 
 ### 9.4 Overview
 
+**Status (M1):** implemented with the proxy status band, config status/rejection panel and recent live activity from the current tab's SSE stream. Metric cards, traffic/latency charts and history-backed recent activity are deferred until `/logs/stats` and log history exist.
+
 **Purpose:** answer “is my proxy healthy, and what is happening?” in under five seconds.
 
 **Order**
@@ -1550,6 +1554,8 @@ Ordered rules that decide where each request goes.
 - Do not show a latency card if the API cannot supply latency aggregates; show the metric as unavailable rather than inventing a number.
 
 ### 9.5 Routes and proxy configuration
+
+**Status (M1):** `/routes` implements the plain JSON editor for the whole config document, with Validate, Save (`If-Match`/ETag), pending/applied/rejected feedback, 412 compare/reload conflict handling, 422 errors and 429 countdown. The structured routes list/editor, section tabs and config history are deferred to M2/later slices.
 
 **Surfaces:** Routes list, route editor, rate limits, detection, auto-block, trusted IPs, client IP, config history.
 
@@ -1630,6 +1636,8 @@ Use tabs or a secondary sidebar inside the Routes area:
 - Selecting a version opens a read-only detail. Restoring a version requires confirmation and a new save.
 
 ### 9.6 Traffic
+
+**Status (M1):** `/traffic` implements Live only, with the shared single-use-ticket SSE connection, pause/pending count, bounded 500-row buffer, connection states/banner, action/IP/status filters and a plain-text log detail dialog. History, backfill and traffic charts are deferred until the backend log endpoints exist.
 
 **Tabs:** Live, History.
 
@@ -3320,3 +3328,4 @@ The UI maps `problem+json.code` to a message key. It never displays the raw code
 | 1.2 | 6 November 2026 | Add the `pt-PT` catalogue, locale detection and persistence, and the language switcher in the public footer, auth card, and app sidebar. |
 | 1.3 | 6 November 2026 | Replace the Account destination with Settings; move preferences into Settings → General and place Settings directly above Sign out in the sidebar footer. |
 | 1.4 | 10 November 2026 | Align Sign out with the navigation item footprint in the sidebar footer (36px height, 14px label, 16px icon, 12px gutter); correct the documented navigation gutter from 8px to 12px. |
+| 1.5 | 25 December 2026 | Implement M1 organisation dashboard surfaces (onboarding, org switcher, Overview, plain JSON config editor, live Traffic SSE) using the existing tokens and primitives; document deferred structured editors, charts, history and backfill. |

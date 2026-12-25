@@ -134,6 +134,7 @@ async function mockSession(page: Page, user = admin) {
   await page.route('**/api/v1/auth/refresh', (route) =>
     route.fulfill(json({ ...adminSession, user })),
   )
+  await page.route('**/api/v1/orgs', (route) => route.fulfill(json({ items: [] })))
 }
 
 async function mockOverview(page: Page) {

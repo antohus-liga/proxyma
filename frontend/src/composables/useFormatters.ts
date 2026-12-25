@@ -42,6 +42,17 @@ export function useFormatters() {
     () => new Intl.RelativeTimeFormat(locale.value, { numeric: 'auto' }),
   )
 
+  const timeFormatter = computed(
+    () =>
+      new Intl.DateTimeFormat(locale.value, {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        fractionalSecondDigits: 3,
+        hour12: false,
+      }),
+  )
+
   const numberFormatter = computed(() => new Intl.NumberFormat(locale.value))
 
   const timeZoneLabel = computed(() => {
@@ -81,8 +92,23 @@ export function useFormatters() {
     return absolute < 24 * 60 * 60 * 1000 ? formatRelative(value) : formatDateTime(value)
   }
 
+  function formatTime(value: string | Date): string {
+    return timeFormatter.value.format(new Date(value))
+  }
+
   function formatNumber(value: number): string {
     return numberFormatter.value.format(value)
+  }
+
+  function formatLatency(milliseconds: number): string {
+    if (milliseconds >= 1000) {
+      return `${(milliseconds / 1000).toLocaleString(locale.value, {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+      })} s`
+    }
+
+    return `${numberFormatter.value.format(milliseconds)} ms`
   }
 
   return {
@@ -90,8 +116,10 @@ export function useFormatters() {
     timeZoneLabel,
     formatDateTime,
     formatDate,
+    formatTime,
     formatRelative,
     formatRelativeOrAbsolute,
     formatNumber,
+    formatLatency,
   }
 }
