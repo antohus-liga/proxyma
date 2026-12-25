@@ -94,8 +94,8 @@ class ProxyStatusHandlerIntegrationTest : IntegrationTestBase() {
 		assertEquals(2, org["running_config_version"])
 		assertNull(org["last_heartbeat_at"])
 
-		// Older or unpublished versions cannot move applied_version backwards or
-		// past what was ever published.
+		// Older versions cannot move applied_version backwards, and versions above
+		// latest_version are ignored.
 		handler().handleAck(
 			"org.$orgId.config.ack",
 			"""{"version":1,"status":"applied"}""".toByteArray(),
@@ -110,6 +110,39 @@ class ProxyStatusHandlerIntegrationTest : IntegrationTestBase() {
 			Int::class.java,
 			orgId,
 		))
+	}
+
+	@Test
+	fun `an applied ack advances published version when publish marking lags`() {
+		val orgId = insertOrg(OrgState.STARTING)
+		insertConfigs(orgId, latest = 5, published = 4, applied = 4)
+		val broker = LiveEventBroker(objectMapper)
+		val events = subscribe(broker, orgId)
+		val handler = ProxyStatusHandler(organisations, objectMapper, Clock.fixed(now, ZoneOffset.UTC), broker)
+
+		handler.handleAck(
+			"org.$orgId.config.ack",
+			"""{"version":5,"status":"applied"}""".toByteArray(),
+		)
+
+		val state = configState(orgId)
+		assertEquals(5, state["published_version"])
+		assertEquals(5, state["applied_version"])
+		assertEquals(5, jdbc.queryForObject(
+			"SELECT running_config_version FROM organisations WHERE id = ?",
+			Int::class.java,
+			orgId,
+		))
+
+		val event = events.poll(2, TimeUnit.SECONDS)!!
+		assertEquals("config_status", event.event)
+		val data = objectMapper.readTree(event.data)
+		assertEquals(5, data.get("version").asInt())
+		assertEquals("applied", data.get("status").asString())
+
+		// The publisher's later markPublished is a no-op and cannot regress state.
+		assertFalse(organisations.markPublished(orgId, 5, now.plusSeconds(1)))
+		assertEquals(5, configState(orgId)["published_version"])
 	}
 
 	@Test
@@ -239,6 +272,9 @@ class ProxyStatusHandlerIntegrationTest : IntegrationTestBase() {
 		assertEquals("ONLINE", a["state"])
 		assertEquals(Timestamp.from(now), a["last_heartbeat_at"])
 		assertEquals(1, a["running_config_version"])
+		val firstState = configState(orgA)
+		assertEquals(1, firstState["published_version"])
+		assertEquals(1, firstState["applied_version"])
 
 		val b = jdbc.queryForMap(
 			"SELECT state, last_heartbeat_at FROM organisations WHERE id = ?",
@@ -247,7 +283,7 @@ class ProxyStatusHandlerIntegrationTest : IntegrationTestBase() {
 		assertEquals("OFFLINE", b["state"])
 		assertNull(b["last_heartbeat_at"])
 
-		// A heartbeat cannot claim a config version that was never published.
+		// A heartbeat cannot claim a config version beyond latest_version.
 		handler().handleHeartbeat(
 			"org.$orgA.heartbeat",
 			"""{"config_version":99,"uptime_seconds":6}""".toByteArray(),
@@ -257,8 +293,10 @@ class ProxyStatusHandlerIntegrationTest : IntegrationTestBase() {
 			Int::class.java,
 			orgA,
 		))
+		assertEquals(1, configState(orgA)["applied_version"])
 
-		// A lower version never moves running_config_version backwards.
+		// A lower version never moves running_config_version or applied_version
+		// backwards.
 		handler().handleHeartbeat(
 			"org.$orgA.heartbeat",
 			"""{"config_version":0,"uptime_seconds":7}""".toByteArray(),
@@ -268,6 +306,7 @@ class ProxyStatusHandlerIntegrationTest : IntegrationTestBase() {
 			Int::class.java,
 			orgA,
 		))
+		assertEquals(1, configState(orgA)["applied_version"])
 
 		val untouched = insertOrg(OrgState.STARTING)
 		insertConfigs(untouched, latest = 1, published = 1, applied = null)
@@ -391,7 +430,7 @@ class ProxyStatusHandlerIntegrationTest : IntegrationTestBase() {
 	@Test
 	fun `proxy status events are published only on actual heartbeat transitions`() {
 		val orgId = insertOrg(OrgState.STARTING)
-		insertConfigs(orgId, latest = 2, published = 2, applied = null)
+		insertConfigs(orgId, latest = 2, published = 2, applied = 2)
 		val broker = LiveEventBroker(objectMapper)
 		val events = subscribe(broker, orgId)
 		val handler = ProxyStatusHandler(organisations, objectMapper, Clock.fixed(now, ZoneOffset.UTC), broker)
@@ -416,6 +455,71 @@ class ProxyStatusHandlerIntegrationTest : IntegrationTestBase() {
 			"org.$orgId.heartbeat",
 			"""{"config_version":0,"uptime_seconds":3}""".toByteArray(),
 		)
+		assertNull(events.poll(150, TimeUnit.MILLISECONDS))
+	}
+
+	@Test
+	fun `heartbeat repairs a missed ack and emits config status`() {
+		val orgId = insertOrg(OrgState.ONLINE, runningVersion = 5)
+		insertConfigs(orgId, latest = 5, published = 5, applied = 4)
+		val broker = LiveEventBroker(objectMapper)
+		val events = subscribe(broker, orgId)
+		val handler = ProxyStatusHandler(organisations, objectMapper, Clock.fixed(now, ZoneOffset.UTC), broker)
+
+		handler.handleHeartbeat(
+			"org.$orgId.heartbeat",
+			"""{"config_version":5,"uptime_seconds":20}""".toByteArray(),
+		)
+
+		val state = configState(orgId)
+		assertEquals(5, state["published_version"])
+		assertEquals(5, state["applied_version"])
+
+		val event = events.poll(2, TimeUnit.SECONDS)!!
+		assertEquals("config_status", event.event)
+		assertNull(event.id)
+		val data = objectMapper.readTree(event.data)
+		assertEquals(5, data.get("version").asInt())
+		assertEquals("applied", data.get("status").asString())
+
+		// The same heartbeat again is a no-op and publishes nothing.
+		handler.handleHeartbeat(
+			"org.$orgId.heartbeat",
+			"""{"config_version":5,"uptime_seconds":21}""".toByteArray(),
+		)
+		assertNull(events.poll(150, TimeUnit.MILLISECONDS))
+	}
+
+	@Test
+	fun `older heartbeats do not clear a rejected newer config`() {
+		val orgId = insertOrg(OrgState.ONLINE, runningVersion = 4)
+		insertConfigs(orgId, latest = 5, published = 5, applied = 4)
+		jdbc.update(
+			"""
+			UPDATE org_configs
+			SET rejected_at = ?, rejection = CAST(? AS jsonb)
+			WHERE org_id = ? AND version = 5
+			""".trimIndent(),
+			Timestamp.from(now.minusSeconds(5)),
+			"""{"errors":[{"path":"/routes/0","message":"bad"}]}""",
+			orgId,
+		)
+		val broker = LiveEventBroker(objectMapper)
+		val events = subscribe(broker, orgId)
+		val handler = ProxyStatusHandler(organisations, objectMapper, Clock.fixed(now, ZoneOffset.UTC), broker)
+
+		handler.handleHeartbeat(
+			"org.$orgId.heartbeat",
+			"""{"config_version":4,"uptime_seconds":20}""".toByteArray(),
+		)
+
+		val state = configState(orgId)
+		assertEquals(4, state["applied_version"])
+		assertEquals(Timestamp.from(now.minusSeconds(5)), jdbc.queryForObject(
+			"SELECT rejected_at FROM org_configs WHERE org_id = ? AND version = 5",
+			Timestamp::class.java,
+			orgId,
+		))
 		assertNull(events.poll(150, TimeUnit.MILLISECONDS))
 	}
 

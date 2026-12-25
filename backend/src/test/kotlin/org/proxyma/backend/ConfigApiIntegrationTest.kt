@@ -390,6 +390,39 @@ class ConfigApiIntegrationTest : IntegrationTestBase() {
 	}
 
 	@Test
+	fun `heartbeat heals a missed applied ack so get config reports applied`() {
+		val owner = createOwner()
+		val orgId = createOrg(owner.token, "Heartbeat heal")
+		val document = """{"rate_limit":{"enabled":true,"requests":42,"per":"minute"},"routes":[]}"""
+		mockMvc.perform(
+			put("/api/v1/orgs/$orgId/config")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer ${owner.token}")
+				.header(HttpHeaders.IF_MATCH, "\"1\"")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(envelope(document)),
+		)
+			.andExpect(status().isAccepted)
+
+		// Simulate an ack that was lost after publishing v2, leaving state behind.
+		jdbc.update("UPDATE org_config_state SET published_version = 1 WHERE org_id = ?", orgId)
+		val handler = ProxyStatusHandler(organisations, objectMapper, clock)
+		handler.handleHeartbeat(
+			"org.$orgId.heartbeat",
+			"""{"config_version":2,"uptime_seconds":10}""".toByteArray(),
+		)
+
+		mockMvc.perform(
+			get("/api/v1/orgs/$orgId/config")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer ${owner.token}"),
+		)
+			.andExpect(status().isOk)
+			.andExpect(header().string(HttpHeaders.ETAG, "\"2\""))
+			.andExpect(jsonPath("$.status").value("applied"))
+			.andExpect(jsonPath("$.published_version").value(2))
+			.andExpect(jsonPath("$.applied_version").value(2))
+	}
+
+	@Test
 	fun `config writes are limited to 30 per minute per org with budget and retry headers`() {
 		val owner = createOwner()
 		val orgId = createOrg(owner.token, "Budget")

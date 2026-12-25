@@ -242,7 +242,7 @@ The backend consumes `org.*.config.ack` through a durable push consumer named `b
 | Ack policy | `explicit` |
 | Ack wait | 30 seconds |
 
-The backend validates the subject org UUID, size (8 KiB), strict UTF-8 JSON (no duplicate keys/trailing tokens), `version` (positive integer), `status` (`applied`/`rejected`) and rejection `errors` shape before updating PostgreSQL. Malformed acks are acked and dropped. A handler exception leaves the message unacked for redelivery. Applied/rejected state changes publish a live `config_status` SSE event; equal/repeated acks that do not change stored state are idempotent and publish nothing. This consumer does not change the proxy's publish contract above.
+The backend validates the subject org UUID, size (8 KiB), strict UTF-8 JSON (no duplicate keys/trailing tokens), `version` (positive integer), `status` (`applied`/`rejected`) and rejection `errors` shape before updating PostgreSQL. Malformed acks are acked and dropped. A handler exception leaves the message unacked for redelivery. Applied/rejected state changes publish a live `config_status` SSE event; equal/repeated acks that do not change stored state are idempotent and publish nothing. An applied ack for `version <= latest_version` advances both `published_version` and `applied_version`, even if the backend's post-publish `published_version` update has not committed yet; this prevents a fast proxy ack from being discarded. `version > latest_version` and older versions are ignored. This consumer does not change the proxy's publish contract above.
 
 ## 5. Heartbeat
 
@@ -259,6 +259,7 @@ The proxy publishes a heartbeat on `org.<id>.heartbeat` every `PROXYMA_HEARTBEAT
 - It is best-effort. A missed heartbeat is normal during a NATS outage.
 - The backend marks the org `OFFLINE` after several missed intervals.
 - The backend treats the payload as untrusted and validates it.
+- The reported `config_version` is bounded by the latest saved config version. If it is newer than the backend's stored `applied_version`, the backend advances `published_version`/`applied_version` to it and clears any rejection for that version; this reconciles state if an ack was lost. It never moves state backwards or beyond `latest_version`.
 
 Heartbeats start only after the proxy has loaded config and bans and started serving traffic.
 

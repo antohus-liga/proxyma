@@ -362,15 +362,17 @@ class OrganisationRepository(
 
 	@Transactional
 	fun recordApplied(orgId: UUID, version: Int, now: Instant): Boolean {
+		// An ack can arrive before the publisher's markPublished UPDATE commits.
+		// Receiving it proves the proxy got the version, so published_version is
+		// advanced alongside applied_version instead of rejecting the ack.
 		val updated = jdbc.update(
 			"""
 			UPDATE org_config_state
 			SET applied_version = GREATEST(COALESCE(applied_version, 0), :version),
+			    published_version = GREATEST(COALESCE(published_version, 0), :version),
 			    updated_at = :now
 			WHERE org_id = :orgId
 			  AND :version <= latest_version
-			  AND published_version IS NOT NULL
-			  AND :version <= published_version
 			  AND (applied_version IS NULL OR applied_version < :version)
 			""".trimIndent(),
 			mapOf(
@@ -426,8 +428,9 @@ class OrganisationRepository(
 			),
 		) > 0
 
-	fun recordHeartbeat(orgId: UUID, configVersion: Int, now: Instant): Boolean =
-		jdbc.update(
+	@Transactional
+	fun recordHeartbeat(orgId: UUID, configVersion: Int, now: Instant): Boolean {
+		val updatedOrg = jdbc.update(
 			"""
 			UPDATE organisations o
 			SET state = 'ONLINE',
@@ -449,6 +452,43 @@ class OrganisationRepository(
 				"now" to java.sql.Timestamp.from(now),
 			),
 		) > 0
+		if (!updatedOrg) {
+			return false
+		}
+
+		// A heartbeat is periodic proof of the config version the proxy is
+		// running. If the corresponding ack was lost, catch applied_version up
+		// to that version (bounded by the latest saved version) so the editor
+		// does not stay pending while the overview reports it running.
+		val healed = jdbc.update(
+			"""
+			UPDATE org_config_state
+			SET applied_version = GREATEST(COALESCE(applied_version, 0), :configVersion),
+			    published_version = GREATEST(COALESCE(published_version, 0), :configVersion),
+			    updated_at = :now
+			WHERE org_id = :orgId
+			  AND :configVersion > 0
+			  AND :configVersion <= latest_version
+			  AND (applied_version IS NULL OR applied_version < :configVersion)
+			""".trimIndent(),
+			mapOf(
+				"orgId" to orgId,
+				"configVersion" to configVersion,
+				"now" to java.sql.Timestamp.from(now),
+			),
+		) > 0
+		if (healed) {
+			jdbc.update(
+				"""
+				UPDATE org_configs
+				SET rejected_at = NULL, rejection = NULL
+				WHERE org_id = :orgId AND version = :version
+				""".trimIndent(),
+				mapOf("orgId" to orgId, "version" to configVersion),
+			)
+		}
+		return true
+	}
 
 	fun markStaleOffline(cutoff: Instant, now: Instant): Int =
 		markStaleOfflineIds(cutoff, now).size

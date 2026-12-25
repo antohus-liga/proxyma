@@ -107,6 +107,7 @@ class ProxyStatusHandler @Autowired constructor(
 		}
 		val now = clock.instant()
 		val before = organisations.findById(orgId)
+		val beforeConfig = organisations.findConfigState(orgId)
 		if (organisations.recordHeartbeat(orgId, configVersion, now)) {
 			val after = organisations.findById(orgId)
 			if (after != null &&
@@ -117,6 +118,15 @@ class ProxyStatusHandler @Autowired constructor(
 				if (after.state == OrgState.ONLINE) {
 					events?.publishProxyStatus(orgId, OrgState.ONLINE.name, after.runningConfigVersion)
 				}
+			}
+
+			val afterConfig = organisations.findConfigState(orgId)
+			val previousApplied = beforeConfig?.appliedVersion
+			val healedVersion = afterConfig?.appliedVersion
+			if (healedVersion != null &&
+				(previousApplied == null || healedVersion > previousApplied)
+			) {
+				events?.publishConfigStatus(orgId, healedVersion, "applied")
 			}
 		}
 	}
