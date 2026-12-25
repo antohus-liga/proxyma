@@ -639,6 +639,8 @@ expired, reused, wrong-org or invalid-session tickets return
 Response: `Content-Type: text/event-stream`. Example raw frames:
 
 ```text
+:connected
+
 id: 01JA7Y6Z8K5Q3V4M2N1P0R9S8T
 event: log
 data: {"id":"01JA7Y6Z8K5Q3V4M2N1P0R9S8T","timestamp":"2026-10-18T14:35:12.482Z","client_ip":"198.51.100.23","method":"GET","path":"/api/users","status":200,"upstream":"users-api","latency_ms":18,"action":"allowed","rule":"","config_version":2}
@@ -659,7 +661,7 @@ Event types:
 | `log` | The log entry's `id` | Normalized log entry: `id`, `timestamp`, `client_ip`, `method`, `path`, `status`, `upstream`, `latency_ms`, `action`, `rule`, `config_version`. **No `org_id`**: the org comes from the subscribed stream. |
 | `config_status` | none | `{ "version": 8, "status": "applied" }` or `{ "version": 8, "status": "rejected", "errors": [{ "path": "...", "message": "..." }] }`. Emitted only when an ack/rejection changes stored state. |
 | `proxy_status` | none | `{ "state": "OFFLINE" }` or `{ "state": "ONLINE", "running_config_version": 7 }`. Emitted on actual online/offline transitions. |
-| comment | none | `:heartbeat` every ~15 seconds. EventSource does not dispatch comments as events. |
+| comment | none | `:connected` immediately when the stream opens, flushing response headers so `EventSource` fires `open`; then `:heartbeat` every ~15 seconds. EventSource does not dispatch comments as events. |
 
 `action`/`ip`/`status` filters apply to `log` events only. Listener note: since
 every event is named, attach `addEventListener('log', ...)`,
@@ -674,7 +676,12 @@ Stream lifetime and security:
   `DELETING`, refresh-token family still active/unexpired. If any check fails it
   closes the stream.
 - Because the ticket is single-use, reconnecting (or opening a new tab) must
-  request a fresh ticket first.
+  request a fresh ticket first. The dashboard retries with a capped exponential
+  backoff (maximum 5 seconds), retries immediately when the browser comes back
+  online or the tab becomes visible, and keeps `reconnecting` across a
+  temporarily deferred auth refresh (`SESSION_REFRESH_DELAYED`). The initial
+  `:connected` comment means the connection reaches `live` without waiting for
+  the first log or heartbeat.
 - Slow subscribers have a bounded per-subscriber queue (256 events); overflow
   closes that connection instead of buffering without limit.
 - Log entries arrive from the durable NATS `backend_logs` consumer on the

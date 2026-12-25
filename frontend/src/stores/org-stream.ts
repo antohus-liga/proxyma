@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { asApiError } from '@/lib/api'
 import { isNotFoundError } from '@/lib/api-errors'
@@ -11,6 +11,7 @@ import {
   type ProxyStatusEvent,
   type StreamLogFilters,
 } from '@/lib/org-api'
+import { REFRESH_RETRY_SECONDS } from './auth'
 
 export const MAX_LIVE_LOGS = 500
 
@@ -19,8 +20,23 @@ export type StreamConnectionState = 'idle' | 'live' | 'reconnecting' | 'disconne
 export type ReceivedConfigStatusEvent = ConfigStatusEvent & { receivedAt: number }
 export type ReceivedProxyStatusEvent = ProxyStatusEvent & { receivedAt: number }
 
-const RECONNECT_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000]
+const RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 4_000, 5_000]
 const TERMINAL_STATUSES = new Set([401, 403, 404])
+const SESSION_REFRESH_DELAYED_CODE = 'SESSION_REFRESH_DELAYED'
+
+let reconnectWhenAvailable: (() => void) | null = null
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => reconnectWhenAvailable?.())
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      reconnectWhenAvailable?.()
+    }
+  })
+}
 
 function parseJson(data: unknown): unknown {
   if (typeof data !== 'string') {
@@ -139,6 +155,23 @@ export const useOrgStreamStore = defineStore('org-stream', () => {
   let reconnectAttempt = 0
   let generation = 0
 
+  function retryPendingReconnect() {
+    if (!orgId.value || connection.value !== 'reconnecting' || reconnectTimer === null) {
+      return
+    }
+
+    reconnectAttempt = 0
+    clearReconnectTimer()
+    void openConnection()
+  }
+
+  reconnectWhenAvailable = retryPendingReconnect
+  onScopeDispose(() => {
+    if (reconnectWhenAvailable === retryPendingReconnect) {
+      reconnectWhenAvailable = null
+    }
+  })
+
   const pendingCount = computed(() => pendingLogs.value.length)
   const hasPending = computed(() => pendingLogs.value.length > 0)
   const displayState = computed(() => {
@@ -240,13 +273,19 @@ export const useOrgStreamStore = defineStore('org-stream', () => {
     }
   }
 
-  function scheduleReconnect() {
+  function scheduleReconnect(explicitDelayMs?: number) {
     if (!orgId.value) {
       return
     }
 
-    const delay = RECONNECT_DELAYS_MS[Math.min(reconnectAttempt, RECONNECT_DELAYS_MS.length - 1)]
-    reconnectAttempt += 1
+    const delay =
+      explicitDelayMs ??
+      RECONNECT_DELAYS_MS[Math.min(reconnectAttempt, RECONNECT_DELAYS_MS.length - 1)]
+
+    if (explicitDelayMs === undefined) {
+      reconnectAttempt += 1
+    }
+
     connection.value = 'reconnecting'
     clearReconnectTimer()
     reconnectTimer = setTimeout(() => {
@@ -327,6 +366,13 @@ export const useOrgStreamStore = defineStore('org-stream', () => {
       }
 
       const error = asApiError(cause)
+
+      if (error.code === SESSION_REFRESH_DELAYED_CODE) {
+        // The auth store retries the refresh on its own timer; keep the live
+        // stream in the reconnecting state and try again when that completes.
+        scheduleReconnect(REFRESH_RETRY_SECONDS * 1_000)
+        return
+      }
 
       if (isNotFoundError(error) || TERMINAL_STATUSES.has(error.status)) {
         connection.value = 'disconnected'

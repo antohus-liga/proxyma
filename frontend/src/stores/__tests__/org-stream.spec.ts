@@ -172,7 +172,7 @@ describe('org-stream store', () => {
     expect(mockedOrgApi.createStreamTicket).toHaveBeenCalledTimes(1)
 
     mockedOrgApi.createStreamTicket.mockResolvedValue({ ticket: 'ticket-2', expires_in: 30 })
-    await vi.advanceTimersByTimeAsync(999)
+    await vi.advanceTimersByTimeAsync(499)
     expect(mockedOrgApi.createStreamTicket).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
     await flush()
@@ -183,12 +183,86 @@ describe('org-stream store', () => {
     second.fail()
     await flush()
     expect(store.connection).toBe('reconnecting')
-    await vi.advanceTimersByTimeAsync(1999)
+    await vi.advanceTimersByTimeAsync(999)
     expect(mockedOrgApi.createStreamTicket).toHaveBeenCalledTimes(2)
     mockedOrgApi.createStreamTicket.mockResolvedValue({ ticket: 'ticket-3', expires_in: 30 })
     await vi.advanceTimersByTimeAsync(1)
     await flush()
     expect(mockedOrgApi.createStreamTicket).toHaveBeenCalledTimes(3)
+  })
+
+  it('caps reconnect errors at a five second delay', async () => {
+    const store = useOrgStreamStore()
+    mockedOrgApi.createStreamTicket.mockRejectedValue(
+      new ApiError({ code: 'NETWORK_ERROR' }),
+    )
+
+    store.connect('org-1', {})
+    await flush()
+    expect(mockedOrgApi.createStreamTicket).toHaveBeenCalledTimes(1)
+
+    for (const delay of [500, 1_000, 2_000, 4_000, 5_000, 5_000]) {
+      const calls = mockedOrgApi.createStreamTicket.mock.calls.length
+      await vi.advanceTimersByTimeAsync(delay - 1)
+      expect(mockedOrgApi.createStreamTicket).toHaveBeenCalledTimes(calls)
+      await vi.advanceTimersByTimeAsync(1)
+      await flush()
+      expect(mockedOrgApi.createStreamTicket).toHaveBeenCalledTimes(calls + 1)
+    }
+  })
+
+  it('retries immediately when the browser comes back online or becomes visible', async () => {
+    const store = useOrgStreamStore()
+    const first = await connectTo(store, 'ticket-1')
+    first.emitOpen()
+
+    first.fail()
+    await flush()
+    expect(store.connection).toBe('reconnecting')
+
+    mockedOrgApi.createStreamTicket.mockResolvedValue({ ticket: 'ticket-2', expires_in: 30 })
+    window.dispatchEvent(new Event('online'))
+    await flush()
+    expect(mockedOrgApi.createStreamTicket).toHaveBeenCalledTimes(2)
+    expect(FakeEventSource.instances[FakeEventSource.instances.length - 1]?.url).toContain(
+      'ticket=ticket-2',
+    )
+
+    const second = FakeEventSource.instances[FakeEventSource.instances.length - 1]!
+    second.fail()
+    await flush()
+
+    mockedOrgApi.createStreamTicket.mockResolvedValue({ ticket: 'ticket-3', expires_in: 30 })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flush()
+    expect(mockedOrgApi.createStreamTicket).toHaveBeenCalledTimes(3)
+    expect(FakeEventSource.instances[FakeEventSource.instances.length - 1]?.url).toContain(
+      'ticket=ticket-3',
+    )
+  })
+
+  it('keeps reconnecting when the auth refresh is temporarily deferred', async () => {
+    const store = useOrgStreamStore()
+    mockedOrgApi.createStreamTicket.mockRejectedValue(
+      new ApiError({ code: 'SESSION_REFRESH_DELAYED', status: 401 }),
+    )
+
+    store.connect('org-1', {})
+    await flush()
+
+    expect(store.connection).toBe('reconnecting')
+    expect(store.displayState).toBe('reconnecting')
+
+    await vi.advanceTimersByTimeAsync(9_999)
+    expect(mockedOrgApi.createStreamTicket).toHaveBeenCalledTimes(1)
+
+    mockedOrgApi.createStreamTicket.mockResolvedValue({ ticket: 'ticket-after-refresh', expires_in: 30 })
+    await vi.advanceTimersByTimeAsync(1)
+    await flush()
+    expect(mockedOrgApi.createStreamTicket).toHaveBeenCalledTimes(2)
+    expect(FakeEventSource.instances[FakeEventSource.instances.length - 1]?.url).toContain(
+      'ticket=ticket-after-refresh',
+    )
   })
 
   it('stops reconnecting on terminal ticket errors and retries manually', async () => {
